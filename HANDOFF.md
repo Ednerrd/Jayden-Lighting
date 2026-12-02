@@ -66,6 +66,20 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
   4. Movers are slower: ping-pong sweeps instead of snapping every bar; center-out fans every 2 bars.
   5. Saved tricks: `BIG_STYLES` (color_bomb, strobe_hell, blackout_stabs) are skipped on the 1st drop of a song in auto. Drop n starts its rotation `(n-1)*DROP_OFFSET` further on.
   `test_vibe_rules_color_lock_restraint_and_saved_drops` covers these.
+- **Gemini research pass (Dec 2026)** (Edward pasted a sourced report, answering `docs/RESEARCH_BRIEF_LIGHTING.md`). Applied:
+  - intro at `INTRO_LEVEL` 0.35
+  - builds ramp 10% → 100%
+  - drop 1 in auto style is capped at `DROP1_CAP` 0.85 after the impact, with strobes dark (saved for drop 2+)
+  - breakdown movers nearly freeze with no kick (vocal breakdown)
+  - odds/evens +0.3 on the snare (drum breakdown)
+  - hat sparkles ≤ 0.25
+  - outro goes to dark over its last 20%
+
+  Not applied:
+  - Gemini wants a FULL 0% pre-drop blackout; we kept the 6% par glow. It's one constant (`PRE_DROP_GLOW`) if Edward wants pitch black back.
+  - Safety limiter (Edward declined).
+  - Genre palettes: a "melodic bass" genre (cyan 180 + magenta 300) would suit Seven Lions.
+  - New drop looks "flyout" and "ballyhoo".
 - `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`). `test_lights_follow_the_music` checks the adaptive behaviour.
 
 ## Beat-level boundary refinement

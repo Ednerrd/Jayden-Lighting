@@ -889,6 +889,8 @@ def test_show_python_matches_js_on_every_look(tmp_path):
     cases.append(("auto", frames("build", 5, 0.0, build_stage=1, next_section=DROP, beats_to_next=30.0)))
     for style in DROP_STYLES:
         cases.append((style, frames("drop", 2, 4.0)))
+    cases.append(("auto", frames("drop", 2, 4.0)))   # auto on the first drop: capped, strobes saved
+    cases.append(("auto", frames("breakdown", 3, 0.0, quiet=True)))   # vocal breakdown: movers nearly frozen
     for style, states in cases:
         for ctl in (Controls(drop_style=style), Controls(drop_style=style, strobe_enabled=False, blinders=False)):
             pal = [[1.0, 0.0, 0.5], [0.0, 0.6, 1.0]]
@@ -1003,4 +1005,15 @@ def test_vibe_rules_color_lock_restraint_and_saved_drops():
     lvl = lambda p: np.mean([eng.render(st("outro", 1, sb=k * 0.25, section_progress=p), Controls())[i].intensity
                              for k in range(16) for i in pars])
     assert lvl(0.95) < 0.5 * lvl(0.05)
+
+    # first drop (auto) holds back: strobes dark after the impact, pars capped; a locked style is left alone
+    def drop_frames(style, n_before):
+        e = ShowEngine(fixtures, "dubstep")
+        for si in range(n_before):
+            e.render(st("drop" if si % 2 else "groove", si), Controls())
+        return [e.render(st("drop", n_before + 1, sb=2 + k * 0.25, snare=0.9), Controls(drop_style=style)) for k in range(32)]
+    strobes = [i for i, f in enumerate(fixtures) if f.kind == "strobe"]
+    assert all(fr[i].intensity == 0 for fr in drop_frames("auto", 0) for i in strobes)
+    assert max(fr[i].intensity for fr in drop_frames("auto", 0) for i in pars) <= 0.85 + 1e-9
+    assert max(fr[i].intensity for fr in drop_frames("auto", 2) for i in strobes) > 0
 

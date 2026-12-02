@@ -32,6 +32,9 @@ half swaps every 8 bars), breakdowns light about a quarter of the rig (a slow sp
 rises and outro fades. Builds start slow (one chase step per bar) and accelerate; the beat before a known drop
 dips to a soft ~6% glow, never pitch black. Movers move slowly outside drops and builds. The heaviest drop styles
 (BIG_STYLES) are saved for the 2nd drop on, and each drop starts its rotation at a different look.
+Second research pass (Gemini, Dec 2026): intro ~30%, builds ramp 10% -> 100%, the first drop is capped at 85% with
+dedicated strobes saved for drop 2+ (auto style only), vocal breakdowns (no kick) nearly freeze the movers, drum
+breakdowns bump odds/evens on the snare, hi-hat sparkles stay <= 25%, the outro steps down to dark over its last 20%.
 
 Adaptive: the engine follows the music with two smoothed envelopes, `level` (loudness, ~1 beat) and `drive`
 (how steady the kick is, ~2 beats). Groove looks only flash and bounce as hard as the drive allows; with no
@@ -92,7 +95,9 @@ BIG_STYLES = ("color_bomb", "strobe_hell", "blackout_stabs")   # saved for drop 
 DROP_OFFSET = 3       # each later drop starts its rotation this many looks further on
 FEATURE_BEATS = 32    # groove: the featured half of the pars swaps every 8 bars
 UNFEATURED = 0.45     # ...and the other half runs at this much
-PRE_DROP_GLOW = 0.06  # the beat before a known drop: pars dip to a soft glow (movers/strobes dark)
+PRE_DROP_GLOW = 0.06
+INTRO_LEVEL = 0.35    # intro sits around 20-30% so the show has headroom (Gemini LD research, Dec 2026)
+DROP1_CAP = 0.85      # the first drop of a song holds back: pars/movers capped, dedicated strobes saved for drop 2+  # the beat before a known drop: pars dip to a soft glow (movers/strobes dark)
 GROOVE_LOOKS = ("pulse", "wave", "ping_pong", "center_out")
 LOOK_BEATS = 64
 LEVEL_BEATS = 1.0   # time constant (beats) of the smoothed loudness envelope
@@ -137,6 +142,7 @@ class ShowEngine:
         self._last_beat = None
         self._song_hue = None   # the song's base hue (picked at its first section)
         self._drop_n = 0        # drops so far in this song
+        self._style_auto = True
 
     # ------------------------------------------------------------------
     def _pick_palette(self, kind: str):
@@ -177,6 +183,7 @@ class ShowEngine:
         self._follow(st)
         if st.section == DROP:
             self._style = self.drop_style_at(st.section_beats, ctl.drop_style)
+            self._style_auto = ctl.drop_style not in DROP_STYLES
         out = [FixtureState(pan=f.pan_center, tilt=f.tilt_center) for f in self.fixtures]
         look = {
             DROP: self._drop, BUILD: self._build, BREAKDOWN: self._breakdown,
@@ -213,8 +220,8 @@ class ShowEngine:
         self._adapt(st, f, fs, look in ("pulse", "wave"))
         if st.section == INTRO:
             fs.intensity *= 0.6 + 0.4 * st.section_progress
-        elif st.section == OUTRO:
-            fs.intensity *= 1.0 - 0.8 * st.section_progress
+        elif st.section == OUTRO:   # ease down, then out to dark over the last 20%
+            fs.intensity *= (1.0 - 0.5 * st.section_progress) * min(1.0, (1.0 - st.section_progress) / 0.2)
 
     def _adapt(self, st: MusicState, f: Fixture, fs: FixtureState, feature: bool = False):
         """Groove looks only hit as hard as the music: blend each par from a soft colour wave (no kick) to the
@@ -249,7 +256,7 @@ class ShowEngine:
 
     @staticmethod
     def _calm(st: MusicState) -> float:
-        return 0.5 if st.section in (INTRO, OUTRO) else 1.0
+        return INTRO_LEVEL if st.section == INTRO else 0.5 if st.section == OUTRO else 1.0
 
     def _g_wave(self, st, f, fs):
         """colour wave rolling across the rig, a bright band riding it, kick on top; movers cross slowly"""
@@ -307,12 +314,14 @@ class ShowEngine:
             spark = st.hat * (_hash01(f.index * 31 + f.group_size, int(st.beat * 2)) < 0.3)
             fs.set_color(mix(mix(base, WHITE, 0.25 * lift), WHITE, 0.6 * spark))
             spot = 0.15 + 0.85 * wave(f.x * 0.9 - st.beat / 32) ** 3
+            odd_even = 0.3 * st.snare * ((f.index + int(st.beat)) % 2 == 0)   # drum breakdowns: odds/evens on the snare
             fs.intensity = ((0.06 + 0.7 * lvl) * breathe * (1 + 0.3 * lift) * spot + 0.25 * d * st.kick * (0.4 + 0.6 * spot)
-                            + 0.35 * spark)
+                            + 0.25 * spark + odd_even)
         elif f.kind == MOVER:
             fs.set_color(mix(B, A, wave(st.beat / 32 + f.index * 0.3)))
             fs.intensity = (0.2 + 0.25 * lvl) * breathe
-            self._move(f, fs, math.sin(2 * math.pi * (st.beat / 32 + f.index * 0.37)) * 0.6, 0.6)
+            # vocal breakdown (no kick): the movers nearly freeze; with a kick in they drift
+            self._move(f, fs, math.sin(2 * math.pi * (st.beat / 32 + f.index * 0.37)) * 0.6 * (0.25 + 0.75 * d), 0.6)
         else:
             fs.intensity = 0.0
 
@@ -342,16 +351,16 @@ class ShowEngine:
             edge = min(f.index, n - 1 - f.index)
             lit = edge < max(1, math.ceil(p * ((n + 1) // 2) * 1.15))
             fs.set_color(color)
-            fs.intensity = max((0.35 + 0.65 * p) * (gate if lit else 0.08), st.snare * (0.4 + 0.6 * p))
+            fs.intensity = max((0.1 + 0.9 * p) * (gate if lit else 0.08), st.snare * (0.4 + 0.6 * p))
         elif f.kind in (WASH, DIMMER):
             fs.set_color(color)
             if p < 0.5:
                 # chase across the group, faster as the build goes
                 lit = int(sub) % max(1, f.group_size)
                 on = 1.0 if lit == f.index else 0.15
-                fs.intensity = (0.35 + 0.65 * p) * on * (0.4 + 0.6 * gate)
+                fs.intensity = (0.1 + 0.9 * p) * on * (0.4 + 0.6 * gate)
             else:
-                fs.intensity = (0.35 + 0.65 * p) * gate
+                fs.intensity = (0.1 + 0.9 * p) * gate
             fs.intensity = max(fs.intensity, st.snare * (0.4 + 0.6 * p))
         elif f.kind == MOVER:
             fs.set_color(color)
@@ -408,6 +417,8 @@ class ShowEngine:
             self._move(f, fs, (f.x - 0.5) * 0.8, -1.0)
             return
         getattr(self, "_d_" + self._style)(st, f, fs)
+        if self._drop_n == 1 and self._style_auto:   # first drop: headroom, strobes saved for drop 2+
+            fs.intensity *= 0.0 if f.kind == STROBE else DROP1_CAP
 
     # ---- drop styles. Each handles every fixture kind, so any rig subset looks good:
     #      washes/dimmers carry the look on their own, movers and strobes add to it.

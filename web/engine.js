@@ -1163,7 +1163,7 @@
   const GROOVE_LOOKS = ["pulse", "wave", "ping_pong", "center_out"], LOOK_BEATS = 64;
   // restraint + colour lock (show.py): heaviest drop styles saved for drop 2+, later drops start further into the rotation,
   // groove features half the pars (swapping every 8 bars), the beat before a known drop dips to a soft glow
-  const BIG_STYLES = ["color_bomb", "strobe_hell", "blackout_stabs"], DROP_OFFSET = 3, FEATURE_BEATS = 32, UNFEATURED = 0.45, PRE_DROP_GLOW = 0.06;
+  const BIG_STYLES = ["color_bomb", "strobe_hell", "blackout_stabs"], DROP_OFFSET = 3, FEATURE_BEATS = 32, UNFEATURED = 0.45, PRE_DROP_GLOW = 0.06, INTRO_LEVEL = 0.35, DROP1_CAP = 0.85;
   const LEVEL_BEATS = 1, DRIVE_BEATS = 2;   // music-following envelopes: loudness (~1 beat), kick drive (~2 beats), as show.py
   const lookAt = (looks, si, sb) => looks[mod(si + Math.floor(sb / LOOK_BEATS), looks.length)];
   const hash01 = (a, b) => mod(a * 7919 + b * 104729, 1009) / 1009;   // repeatable 0..1, integers only (same as show.py)
@@ -1216,7 +1216,7 @@
         if (st.section !== BUILD) this.pick(st.section);
       }
       this.follow(st);
-      if (st.section === DROP) this.style = this.dropStyleAt(st.section_beats, ctl.dropStyle);
+      if (st.section === DROP) { this.style = this.dropStyleAt(st.section_beats, ctl.dropStyle); this.styleAuto = !DROP_STYLES.includes(ctl.dropStyle); }
       const out = this.fx.map(f => ({ i: 0, c: [1, 1, 1], hz: 0, pan: f.pan_center, tilt: f.tilt_center }));
       const look = st.section === DROP ? this.drop : st.section === BUILD ? this.build : st.section === BREAKDOWN ? this.breakdown : this.groove;
       this.fx.forEach((f, i) => look.call(this, st, f, out[i]));
@@ -1231,7 +1231,7 @@
       this.drive += (Math.min(1, st.kick * 2.8) - this.drive) * (1 - Math.exp(-dt / DRIVE_BEATS));
     }
     move(f, o, dp, dt) { o.pan = f.pan_center + dp * f.pan_span; o.tilt = f.tilt_center + dt * f.tilt_span * f.tilt_up; }
-    calmK(st) { return st.section === INTRO || st.section === OUTRO ? 0.5 : 1; }
+    calmK(st) { return st.section === INTRO ? INTRO_LEVEL : st.section === OUTRO ? 0.5 : 1; }
     groove(st, f, o) {
       const look = lookAt(GROOVE_LOOKS, st.section_index, st.section_beats);
       if (look !== "pulse") {
@@ -1240,7 +1240,7 @@
       } else this.g_pulse(st, f, o);
       this.adapt(st, f, o, look === "pulse" || look === "wave");
       if (st.section === INTRO) o.i *= 0.6 + 0.4 * st.section_progress;
-      else if (st.section === OUTRO) o.i *= 1 - 0.8 * st.section_progress;
+      else if (st.section === OUTRO) o.i *= (1 - 0.5 * st.section_progress) * Math.min(1, (1 - st.section_progress) / 0.2);   // ease down, out over the last 20%
     }
     // groove looks only hit as hard as the music: soft colour wave (no kick) -> the look (steady kick), scaled by loudness
     adapt(st, f, o, feature = false) {
@@ -1295,8 +1295,9 @@
         const base = mix(A, B, wave(f.x * 0.8 + st.beat / 32)), spark = hash01(f.index * 31 + f.group_size, Math.floor(st.beat * 2)) < 0.3 ? st.hat : 0;
         o.c = mix(mix(base, WHITE, 0.25 * lift), WHITE, 0.6 * spark);
         const spot = 0.15 + 0.85 * wave(f.x * 0.9 - st.beat / 32) ** 3;
-        o.i = (0.06 + 0.7 * lvl) * breathe * (1 + 0.3 * lift) * spot + 0.25 * d * st.kick * (0.4 + 0.6 * spot) + 0.35 * spark;
-      } else if (f.kind === "mover") { o.c = mix(B, A, wave(st.beat / 32 + f.index * 0.3)); o.i = (0.2 + 0.25 * lvl) * breathe; this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 32 + f.index * 0.37)) * 0.6, 0.6); }
+        const oddEven = mod(f.index + Math.floor(st.beat), 2) === 0 ? 0.3 * st.snare : 0;   // drum breakdowns: odds/evens on the snare
+        o.i = (0.06 + 0.7 * lvl) * breathe * (1 + 0.3 * lift) * spot + 0.25 * d * st.kick * (0.4 + 0.6 * spot) + 0.25 * spark + oddEven;
+      } else if (f.kind === "mover") { o.c = mix(B, A, wave(st.beat / 32 + f.index * 0.3)); o.i = (0.2 + 0.25 * lvl) * breathe; this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 32 + f.index * 0.37)) * 0.6 * (0.25 + 0.75 * d), 0.6); }   // no kick (vocal): nearly frozen
       else o.i = 0;
     }
     build(st, f, o) {
@@ -1309,11 +1310,11 @@
       if (f.kind === "wash" && mod(st.section_index, 2) === 1) {
         // "fill": the pars light from the outside in as the build climbs, all flashing together
         const n = Math.max(1, f.group_size), edge = Math.min(f.index, n - 1 - f.index), lit = edge < Math.max(1, Math.ceil(p * Math.floor((n + 1) / 2) * 1.15));
-        o.c = color; o.i = Math.max((0.35 + 0.65 * p) * (lit ? gate : 0.08), st.snare * (0.4 + 0.6 * p));
+        o.c = color; o.i = Math.max((0.1 + 0.9 * p) * (lit ? gate : 0.08), st.snare * (0.4 + 0.6 * p));
       } else if (f.kind === "wash") {
         o.c = color;
-        if (p < 0.5) { const lit = mod(Math.floor(sub), Math.max(1, f.group_size)); o.i = (0.35 + 0.65 * p) * (lit === f.index ? 1 : 0.15) * (0.4 + 0.6 * gate); }
-        else o.i = (0.35 + 0.65 * p) * gate;
+        if (p < 0.5) { const lit = mod(Math.floor(sub), Math.max(1, f.group_size)); o.i = (0.1 + 0.9 * p) * (lit === f.index ? 1 : 0.15) * (0.4 + 0.6 * gate); }
+        else o.i = (0.1 + 0.9 * p) * gate;
         o.i = Math.max(o.i, st.snare * (0.4 + 0.6 * p));
       } else if (f.kind === "mover") {
         o.c = color; o.i = 0.4 + 0.6 * p; const sp = 1 + 3 * p;
@@ -1338,6 +1339,7 @@
       const sb = st.section_beats;
       if (sb < 1) { o.c = WHITE; o.i = f.kind === "blinder" ? 0 : f.kind !== "strobe" ? 1 - 0.5 * sb : 1 - sb; this.move(f, o, (f.x - 0.5) * 0.8, -1); return; }   // IMPACT, every style
       this["d_" + this.style](st, f, o);
+      if (this.dropN === 1 && this.styleAuto) o.i *= f.kind === "strobe" ? 0 : DROP1_CAP;   // first drop: headroom, strobes saved for drop 2+
     }
     // ---- drop styles (mirror show.py exactly). Each handles every fixture kind so any rig subset looks good.
     flashDiv(st, want) { let d = want; while (d > 1 && st.bpm / 60 * d > this.hzCap) d = Math.floor(d / 2); return d; }
