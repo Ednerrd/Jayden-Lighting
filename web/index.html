@@ -253,7 +253,7 @@ const ANALYSIS_STEPS = { "Listening": [0.05, 0.45], "Finding the beat and the dr
 const analysisProgress = async (label, p) => { const [a, b] = ANALYSIS_STEPS[label] || [0, 1]; busy(label, a + (b - a) * p); await yieldUI(); };
 // Music states are analyzed once per track; the lights are re-rendered from them whenever the drop style changes.
 function renderShows(entry) {
-  const o = { buildStyle };
+  const o = { buildStyle, rig: Jaylights.idealRig() };
   entry.out = { pre: Jaylights.renderShow(entry.states.pre, entry.genre, dropStyle, o), live: Jaylights.renderShow(entry.states.live, entry.genre, dropStyle, o) };
 }
 async function loadTrack(key) {
@@ -455,7 +455,7 @@ function drawCrowd(fx, fi, nF, s) {
     if (f.kind === "mover") {
       // tilt toward the crowd is +, so beams swing out over the floor at us; pan swings sideways
       const th = (tilt - 0.5) * 6, ph = (pan - 0.5) * 9;
-      const d = [Math.sin(ph) * Math.sin(th), -Math.cos(th), Math.cos(ph) * Math.sin(th)];
+      const d = [Math.sin(ph) * Math.sin(th), (floor ? 1 : -1) * Math.cos(th), Math.cos(ph) * Math.sin(th)];   // floor stands aim up
       const n = Math.hypot(...d); d[0] /= n; d[1] /= n; d[2] /= n;
       if (a > 0.01) {
         const len = reach(p, d, 16), e = beam3(p, d, len, 0.05, c, 0.5 * a);
@@ -501,8 +501,9 @@ function drawSide(fx, fi, nF, s, trussY, floorY) {
     const c = [fx[o + 1], fx[o + 2], fx[o + 3]], pan = fx[o + 4] / 255, tilt = fx[o + 5] / 255;
     const x = W * (0.05 + 0.9 * f.x), floor = f.y > 0.5, y = floor ? floorY - 5 : trussY + 4;
     if (f.kind === "mover") {
-      const ang = Math.max(-1.35, Math.min(1.35, (pan - 0.5) * 7 + (tilt - 0.5) * 2.5 * (i % 2 ? 1 : -1)));
+      let ang = Math.max(-1.35, Math.min(1.35, (pan - 0.5) * 7 + (tilt - 0.5) * 2.5 * (i % 2 ? 1 : -1)));
       const len = (floorY - trussY) / Math.max(0.35, Math.cos(ang));
+      if (floor) ang = Math.PI - ang;   // floor stands aim up
       if (a > 0.01) { const [ex, ey] = beam(x, y, ang, len, 3 * s, 26 * s, c, 0.55 * a); if (ey >= floorY - 2) glow(ex, floorY, 50 * s, c, 0.35 * a); }
       glow(x, y, 14 * s, c, 0.9 * a + 0.05);
       ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#2b2d3c"; ctx.fillRect(x - 9 * s, y - 12 * s, 18 * s, 10 * s); ctx.globalCompositeOperation = "lighter";
@@ -626,6 +627,7 @@ document.addEventListener("drop", e => { const f = e.dataTransfer && e.dataTrans
 
 (async () => {
   meta = await fetch("meta.json").then(r => r.json());
+  meta.fixtures = Jaylights.idealRig().map(f => ({ name: f.name, kind: f.kind, x: f.x, y: f.y, group: f.group }));   // show the ideal rig
   requestAnimationFrame(draw);
   await selectTrack("house");
 })();

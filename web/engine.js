@@ -1181,6 +1181,9 @@
     fx.push({ name: "Strobe L", kind: "strobe", group: "strobe", x: 0.1, y: 0 }, { name: "Strobe R", kind: "strobe", group: "strobe", x: 0.9, y: 0 });
     for (let i = 0; i < 2; i++) fx.push({ name: "Blinder " + (i + 1), kind: "blinder", group: "blinders", x: i ? 0.7 : 0.3, y: 0 });
     for (let i = 0; i < 6; i++) fx.push({ name: "Floor " + (i + 1), kind: "wash", group: "floor", y: 1, rgb: true });
+    return finishRig(fx);
+  }
+  function finishRig(fx) {   // home positions, auto x spacing, index / group_size per group (as rig.py does)
     const groups = {};
     for (const f of fx) { Object.assign(f, { pan_center: 0.5, tilt_center: 0.5, tilt_up: -1, pan_span: f.pan_span || 0.15, tilt_span: f.tilt_span || 0.15 }); (groups[f.group] = groups[f.group] || []).push(f); }
     for (const m of Object.values(groups)) {
@@ -1188,6 +1191,17 @@
       m.sort((a, b) => a.x - b.x).forEach((f, j) => { f.index = j; f.group_size = m.length; });
     }
     return fx;
+  }
+  // The "ideal" home rig the test page shows: rigs/icm_max.toml (Island Creative rental stock). 6 MAC Aura XB
+  // moving washes (2 on floor stands beside the DJ, 4 on the truss), 8 COLORdash Par-Hex 12 on the truss,
+  // 6 more as floor uplights. No strobes, no blinders (the Auras' shutters can strobe).
+  function idealRig() {
+    const fx = [];
+    [[0.08, 1], [0.3, 0], [0.43, 0], [0.57, 0], [0.7, 0], [0.92, 1]].forEach(([x, y], i) =>
+      fx.push({ name: "Aura " + (i + 1), kind: "mover", group: "movers", x, y, pan_span: 0.12, tilt_span: 0.18, rgb: true }));
+    for (let i = 0; i < 8; i++) fx.push({ name: "Truss Par " + (i + 1), kind: "wash", group: "front", y: 0, rgb: true });
+    for (let i = 0; i < 6; i++) fx.push({ name: "Floor Par " + (i + 1), kind: "wash", group: "floor", y: 1, rgb: true });
+    return finishRig(fx);
   }
   const BUILD_LOOKS = ["chase", "fill", "stack", "split", "unison"], BUILD_WHITE = 0.55, BUILD2_WHITE = 0.7;   // see show.py
   const STAGE1_TOP = 0.74;   // builds ramp up to here (16th-note chase, ~65% white) until stage 2 jumps past it
@@ -1535,6 +1549,6 @@
     };
   }
 
-  const api = { BLINDER_COLOR, extractFeatures, analyzeOffline, labelSections, LiveSections, simulateLiveBars, LiveAnalyzer, ShowEngine, demoRig, analyzeTrack, renderShow, frameTime, DROP_STYLES, DROP_ROTATION, BUILD_LOOKS, SECTIONS, GENRES, FPS };
+  const api = { BLINDER_COLOR, extractFeatures, analyzeOffline, labelSections, LiveSections, simulateLiveBars, LiveAnalyzer, ShowEngine, demoRig, idealRig, analyzeTrack, renderShow, frameTime, DROP_STYLES, DROP_ROTATION, BUILD_LOOKS, SECTIONS, GENRES, FPS };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Jaylights = api;
 })(typeof self !== "undefined" ? self : globalThis);
