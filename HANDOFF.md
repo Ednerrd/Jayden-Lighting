@@ -5,13 +5,15 @@ Context for the next session picking this project up.
 ## The project
 Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop foreman at a production company, lives in SF and is on Windows. They play house, dubstep, trap, progressive and so on, for fun. The software listens to music, finds beats and sections (intro, groove, breakdown, build, **drop**, outro), and drives DMX lights.
 
-- **Branch:** `claude/pensive-ptolemy-mojn9s` (continues `claude/jaylights-handoff-wuia4d`). Everything is committed and pushed. No PR has been opened.
+- **Branch:** `claude/wonderful-lovelace-2zmh5v` (continues `claude/pensive-ptolemy-mojn9s` ← `claude/jaylights-handoff-wuia4d`). Everything is committed and pushed. No PR has been opened.
 - **Browser test page:** https://claude.ai/artifact/TuE4DvjziUAr8DNTuH1uyE
   - It is published from the files in `web/` plus the demo assets built by `python web/build_demo.py <dir>`.
   - It has three demo tracks (clean house 126, plus realistic dubstep 140 and trap 140), and you can drop in your own track, which is analyzed in the browser.
-  - It has pre-analyzed and live modes, a drop-style picker, a Front (3D, from the dance floor, no audience) or Side view, and a **Copy analysis** button.
+  - It has pre-analyzed and live modes, a drop-style picker, a **build-style picker**, a Front (3D, from the dance floor, no audience) or Side view, a **Mark** button (M key) and a **Copy analysis** button.
+  - It shows the **ideal rig** (`idealRig()` in engine.js = `rigs/icm_max.toml`: 6 Auras with 2 on floor stands aiming up, 8 truss pars, 6 floor uplights, no strobes, no blinders). Python's `load_rig(None)` demo rig is unchanged (the tests use it).
+  - Local preview: `python web/build_demo.py <dir>`, copy index.html + engine.js in, serve it over http, and drive it with Playwright (`seek(t)`, `audio`, `show` are page globals).
   - To republish: publish `web/index.html` with `engine.js` as a supporting file to that same URL (the mp3s and meta.json already on it stay).
-- **Hardware:** Edward hasn't given fixture models or a USB-DMX dongle model yet. Ask for them.
+- **Hardware:** no gear of their own yet. Edward can rent from work, Island Creative (catalog: island-creative.com/rentals; WebFetch DNS-fails, use Tavily extract). `rigs/icm_max.toml` is the "max" home rig built from that stock (see "Max rig").
 
 ## Layout
 | Path | What |
@@ -22,12 +24,14 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 | `jaylights/analysis/offline.py` | Pre-analyzed timeline, `state_at(t)` |
 | `jaylights/analysis/live.py` | Live analyzer: tempo/phase fit, causal `BarFeatures` (rolling 180 s percentiles), level-crossing drop trigger (mid-bar, snaps the grid) |
 | `jaylights/analysis/live_sections.py` | `LiveSections`: causal bar-by-bar section machine used by live mode; `simulate_live_bars(m)` replays pasted bars through it |
-| `jaylights/show.py` | Show engine: looks per section, 10 drop styles, blinders, crowd aiming |
+| `jaylights/show.py` | Show engine: groove/breakdown looks, 5 build looks, 14 drop styles, colour lock, adaptive envelopes, crowd aiming (blinders dark) |
 | `jaylights/fixtures.py`, `rig.py`, `dmx.py` | Profiles, rig.toml, Enttec Pro / Open DMX / Art-Net |
 | `web/engine.js` | **JS port of all of the above.** It must stay identical to the Python; `tools/eval_analysis.py` checks this. |
 | `web/index.html` | Test page (Front 3D view, Side view, lanes, Copy analysis) |
 | `tools/stress_synth.py`, `tools/eval_analysis.py` | 24-track realistic synthetic suite and harness. Run `python tools/eval_analysis.py --ranges auto --jobs 4` (about 4 minutes; `--no-live` is faster). |
-| `tests/` | pytest suite (96 tests) plus `tests/real_tracks/`, which holds real songs pasted from Copy analysis (Not Even Love, Chicken Soup, Love Sosa) |
+| `rigs/icm_max.toml` | The max home rig (ICM rental stock), Art-Net, with custom profiles for the MAC Aura XB STD and COLORdash Par-Hex 12 8CH |
+| `docs/RESEARCH_BRIEF_LIGHTING.md` | Research brief Edward pastes into Gemini; reports come back as pastes |
+| `tests/` | pytest suite (123 tests) plus `tests/real_tracks/`, which holds real songs pasted from Copy analysis (Not Even Love, Chicken Soup, Love Sosa) |
 
 ## Section rules (sections.py) that came from real tracks
 - A bar is **full** if its sub level (kick band, 35–120 Hz) is above p90 − 0.15. The kick detector alone gets fooled by 808s, wobble bass and limiting.
@@ -120,58 +124,64 @@ The web page's Strobes toggle only dims strobe fixtures at draw time. Pars can s
 
 ## ▶ NEXT TASK
 
-**Palm of My Hands (Odd Mob Remix) is waiting:** paste in `tests/real_tracks/palm_of_my_hands.txt`,
-132 BPM, bar 1.818 s. Edward's ear timestamps are still needed, so ask for them first.
-Opus's read of the numbers:
-- Opening groove from 0:00. 2-beat mutes at 0:02.8 and 0:31.9.
-- Sub fades out from 0:40 into drop 1 at 1:01.9.
-- Breakdown 2:14.7, build ~2:29, drop 2 at 2:43.7, then on to the end at 3:20.
+The last few sessions were all about the **look** of the show. Analysis work has been on hold. Start by asking Edward what they want; the queue is below. Edward's last message just asked for this handoff.
 
-Suspected bugs:
-1. **Offline:** each 2-beat mute becomes a fake build→drop (0:00→0:03 and 0:31→0:32).
-   A build needs more than a 1-bar mute.
-2. **Offline:** calls the opening groove a drop. Ask Edward.
-3. **Live:** drop 2 fires at 2:45, about 1.3 s late, while drop 1 is on time.
-   Live also calls the 2nd breakdown at 2:21 instead of ~2:14, and has no build before drop 2.
+**A. Get Edward's verdict on the new looks.** Nothing below has been eyeballed by Edward yet:
+- 5 build looks
+- colour impact, no white wall or strobes around drops
+- melodic genre
+- flyout and ballyhoo
+- ideal rig on the page
 
-Edward picked "all, 1 → 2 → 3". **1 and 2 are DONE** (see the notes under each). **3 is in progress:** Breathe It Out Slowly (Seven Lions, melodic dubstep, fake-out drop) is DONE offline. Keep asking for more real tracks. Ask Edward to run each track in Live mode before hitting Copy analysis, so the paste carries the new `live_*` trace too.
+Suggest Call On Me with genre **Melodic bass**. If they still see "blinders"/flashes near a drop, have them hit **Mark** on it and paste Copy analysis; the marks line gives the exact time. Then look at what fires there.
 
-### 1. Live mode on real tracks: DONE
-The causal `LiveSections` bar machine (`live_sections.py`) now decides the live sections, and `simulate_live_bars` replays pastes through it. All 6 heard drops on the 3 real tracks are called within a bar. Copy analysis dumps `live_*` lines. Known miss: Not Even Love's 3rd drop (3:14). Builds come late in live (no lookahead). Old notes below for context.
+**B. Max rig on real gear** (`rigs/icm_max.toml`) when Edward rents it:
+- Run `jaylights.bat test-rig --rig rigs/icm_max.toml`.
+- Confirm Aura ch 9–12 (inferred: virtual wheel = 0, R, G, B).
+- Fix aiming per fixture (`tilt_up`, `invert_pan`/`invert_tilt`, `pan_center`/`tilt_center`).
+- Check the Art-Net node is reachable (broadcast 255.255.255.255, universe 0).
 
-#### Original notes
-Live is what Edward would actually use mid-set without pre-analyzing, and it's way off on real songs:
-- **Chicken Soup live:** groove from 0:00, first drop at 1:18 (real: 0:43).
-- **Love Sosa live:** 19 sections with "breakdowns" every few seconds (`groove@0:00 breakdown@0:11 build@0:13 drop@0:27 breakdown@0:41 drop@1:01 breakdown@1:02 groove@1:03 ...`).
-- Code: `jaylights/analysis/live.py` (`LiveAnalyzer._sections`, the drop trigger around "THE DROP: the sub slams back in"), mirrored in `web/engine.js`. Stress suite live: downbeat 0.55, 1.6 false builds per track.
-- **The catch:** the pasted bar features are offline features, and live mode needs audio, so you can't re-run live from the `tests/real_tracks/*.txt` files as they are. Two ways to get around it (pick one, or both):
-  a. Add a causal "live from bars" simulation: run the live section logic bar by bar over the pasted features, seeing only past bars. Fast to test against Edward's timestamps.
-  b. Extend **Copy analysis** to also dump what the live analyzer saw per bar (its sub level, full/empty flag, section, lock), so Edward's next pastes show where live goes wrong.
-- Likely fixes: hysteresis (a section must hold ≥ 1-2 bars before it can change again; kills the breakdown/groove flicker), and reuse the offline lessons causally (a drop needs the sub to come back after a real sub cut; a 1-2 bar dip mid-drop isn't a breakdown; a busy hook at drop loudness isn't a drop).
+Nice follow-ups:
+- a **hazer** fixture kind: low all show, a bump before builds (Le Maitre Radiance; DMX chart needed)
+- Aura **zoom** driven by the show (tight in drops, wide in breakdowns)
 
-### 2. Lights: make the "2nd build" step up: DONE
-`Section.stage2_bar` (offline; sub cut 2+ bars, OR a sub dip then comeback with kick ≥ 1.2 and energy up — Chicken Soup's 2nd stage is the comeback kind) → `MusicState.build_stage` (1/2) and `build_stage2_ahead`. Live sets stage 2 causally in `LiveSections`. `Show._build2`: near-white, fast chase, tight mover fan, strobes only when enabled. Stage 1 is capped at 0.74 only when a stage 2 is known to come (offline), so single-stage builds keep their full ramp. The chase flash rate ALWAYS obeys `max_strobe_hz` (2 Hz with strobes off); this is a safety rule, don't relax it. Detected: Chicken Soup 0:35.9 / 1:40.3, Love Sosa 0:54.5 / 2:37.3, Not Even Love none. Thresholds come from 3 tracks only.
+**C. Analysis backlog (paused):**
+- **Palm of My Hands** (Odd Mob Remix): paste in `tests/real_tracks/palm_of_my_hands.txt`, 132 BPM, bar 1.818 s. Needs Edward's timestamps.
+  - Opus's read: opening groove from 0:00 with 2-beat mutes at 0:02.8 and 0:31.9; the sub fades from 0:40; drop 1 at 1:01.9; breakdown 2:14.7; build ~2:29; drop 2 at 2:43.7; end 3:20.
+  - Suspected offline bugs: each 2-beat mute becomes a fake build → drop (a build needs more than a 1-bar mute); the opening groove is called a drop.
+  - Suspected live bugs: drop 2 fires ~1.3 s late; the 2nd breakdown is called at 2:21 (should be ~2:14); no build before drop 2.
+- **Call On Me live mode** was never reviewed. The paste's live lane looked off (a drop called at 0:12). Ask Edward to run Live before Copy analysis.
+- **Not Even Love drop timing**: settle it with Mark (see Other open items 1).
+- **More real tracks**, each with Copy analysis (run in Live mode first), Edward's timestamps and the genre. Wanted:
+  - a fake-out drop
+  - DnB 170+
+  - melodic/progressive with a long breakdown
+  - soft-drop tech house
+  - half-time dubstep
 
-#### Original notes
-Edward hears trap builds in two stages: a build, then a 2nd more intense build when the sub cuts out (Chicken Soup 0:36, Love Sosa 0:55 and 2:37). Sections treat it as one build, so the lights just ramp smoothly.
-- Code: `Show._build` in `jaylights/show.py` (~line 165; it uses `section_progress` for the chase speed: div 1/2/4/8, and the colour draining to white), mirrored in `web/engine.js`.
-- Idea: when `st.low` drops to near zero during a BUILD (the sub cut), jump a level: subdivisions straight to 8ths/16ths, colour to near-white, movers to a tight fan, strobes (if enabled) start ticking. Optionally mark it in the analysis (a build "stage 2" start bar) so pre-analyzed mode can hit it exactly on the bar.
-- **Safety:** Jayden is 21 months. Any new strobe/blinder use must respect `--no-strobe` / `--no-blinders` and the page's Strobes toggle.
+  Workflow for each:
+  1. Save to `tests/real_tracks/<name>.txt`.
+  2. Map times to bars (time = first bar + bar × bar length).
+  3. Fix, then add a `test_real_<name>` test.
+  4. Run `python tools/eval_analysis.py --ranges auto --jobs 4`. Scores must not drop.
+  5. Check Python = JS, then republish.
 
-### 3. More real tracks
-Ask Edward for tracks that would trip it up, each with Copy analysis + their timestamps + the genre:
-- a **fake-out drop** (build -> silence/vocal/2nd build instead of the drop)
-- **DnB** (170+ BPM; risk: tempo read at half speed)
-- **melodic/progressive** with a long breakdown (Illenium, Seven Lions, ODESZA, Lane 8)
-- **house/tech house** with a soft drop (Fisher, Chris Lake, John Summit, Dom Dolla)
-- **dubstep half-time** drop (Excision, Subtronics, Virtual Riot)
-Workflow: save to `tests/real_tracks/<name>.txt`, map their times to bars (time = first bar + bar × bar length, both in the paste header), fix, add a `test_real_<name>` test, run the full eval (scores must not drop), check Python = JS, republish the page.
+**Ground rules from Edward this round (don't undo without asking):**
+- **No white flashes near drops**: no white wall in builds (`BUILD_WHITE` 0.55 / `BUILD2_WHITE` 0.7), no strobes in builds, a colour impact, and blinders dark all show. `test_no_white_flash_or_strobes_around_the_drop` guards it.
+- The pre-drop beat is **pitch black** (`PRE_DROP_GLOW` 0, Edward's pick).
+- Edward **declined the safety limiter** (a global 3 Hz/red-flash filter). Don't push it again; a one-line reminder about the Strobes toggle around Jayden is fine.
+- Every look change goes in BOTH `show.py` and `engine.js`. `test_show_python_matches_js_on_every_look` and `..._on_builds` must stay green. Pin the palette in parity tests (the RNGs differ).
+
+### Done earlier (history)
+- **Live mode on real tracks**: the causal `LiveSections` machine (`live_sections.py`) plus `simulate_live_bars`. All 6 heard drops on 3 real tracks are called within a bar. Copy analysis dumps `live_*` lines. Known miss: Not Even Love's 3rd drop (3:14). Live builds come late (no lookahead).
+- **Build stage 2**: `Section.stage2_bar` → `MusicState.build_stage`/`build_stage2_ahead`, and `Show._build2` steps up. Stage 1 is capped at `STAGE1_TOP` when a stage 2 is coming. The chase flash rate ALWAYS obeys `max_strobe_hz` (2 Hz with strobes off). Detected: Chicken Soup 0:35.9 / 1:40.3, Love Sosa 0:54.5 / 2:37.3.
+- **Call On Me** and **Breathe It Out Slowly**: their section rules are above.
 
 ## Other open items
 1. "Not Even Love" drop lands ~1 s late (75.96 s vs "1:15", 149.80 s vs "2:29"). **Probably not a real bug:** the page clock floors to whole seconds, so 75.96 s *shows* as 1:15, and the bar before each drop has `low` = 0.30 (about half the build), which fits a 2-beat pause before a drop on the grid downbeat. The other possibility is the downbeat being 2 beats off (0.92 s), and whole-second times can't tell them apart. **To settle it:** the page now has a **Mark** button (or the M key). Edward taps it on each drop, and Copy analysis prints a `marks:` line with 0.01 s times and the offset to the nearest pre-analyzed section. Taps run about 0.2 s late, so a gap within ±0.3 s means the grid is fine, and about −0.9 s means the downbeat is 2 beats off. `pre:` and `live:` times are now to 0.01 s as well.
 2. Live downbeat is only 0.55 (part of task 1).
-3. Get Edward's actual fixtures and dongle, write exact profiles, then run `test-rig`.
-4. Ideas: Rekordbox/Serato sync, sACN, pixel bars, haze, user-saved looks.
+3. Hardware: `rigs/icm_max.toml` exists (ICM rental stock). Run `test-rig` on the real fixtures when Edward rents them (task B).
+4. Ideas: hazer kind, Aura zoom, Rekordbox/Serato sync, sACN, pixel bars, user-saved looks.
 
 ## Working style Edward likes
-Be a homie: casual, funny, roast a little, but keep the technical side real. Edward is on their phone a lot (Claude app), so keep replies tight and use tables for timelines. The test page has no audience any more (Edward asked). Their son Jayden is 21 months old, so keep the strobe/blinder safety notes (`--no-strobe`, `--no-blinders`).
+Be a homie: casual, funny, roast a little, but keep the technical side real. Edward is on their phone a lot (Claude app), so keep replies tight and use tables for timelines. The test page has no audience any more (Edward asked). Their son Jayden was born Dec 6 2024 (turning 2; birthday party the weekend of Dec 6 2026), so keep a light touch on strobe safety (the Strobes toggle, `--no-strobe`) without nagging. Edward usually asks for research via a subagent or Gemini and then pastes the reports; turn them into code-checkable rules and say which ones got applied.
