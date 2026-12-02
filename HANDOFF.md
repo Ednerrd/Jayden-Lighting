@@ -81,6 +81,23 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
   - new drop styles **flyout** (movers snap on aimed down, sweep up and out over 2 beats fading to warm white, reset dark) and **ballyhoo** (figure-8s, 2 bars a lap; pars ride a dimmer wave left → right each beat), in the auto/house/progressive/trance/melodic rotations and the page picker
 
   Still not applied: the safety limiter (Edward declined).
+- **"Blinders before the drop" (Edward, 3rd time).** The blinder FIXTURES were already dark. What Edward saw was:
+  - the build's near-white wall (92% white at full)
+  - strobes ramping and ticking in builds
+  - the drop impact going pure white on everything, strobes included
+
+  Fixed:
+  - builds drain only to `BUILD_WHITE` 0.55 (stage 2: `BUILD2_WHITE` 0.7)
+  - NO strobes/blinders in any build
+  - the drop impact is pars + movers in the drop's two colours, with no strobes and no white
+
+  `test_no_white_flash_or_strobes_around_the_drop` guards it. Don't bring white flashes back near drops without asking.
+- **Build looks** (`BUILD_LOOKS`, one per build by section_index, or `Controls.build_style` / the page's "Build style" picker):
+  - chase
+  - fill (outside in)
+  - stack (pars join bar by bar, hashed order)
+  - split (halves trade, movers flip an X)
+  - unison (whole rig breathes, colours roll, movers circle tighter and faster)
 - `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`). `test_lights_follow_the_music` checks the adaptive behaviour.
 
 ## Beat-level boundary refinement

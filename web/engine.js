@@ -1189,6 +1189,7 @@
     }
     return fx;
   }
+  const BUILD_LOOKS = ["chase", "fill", "stack", "split", "unison"], BUILD_WHITE = 0.55, BUILD2_WHITE = 0.7;   // see show.py
   const STAGE1_TOP = 0.74;   // builds ramp up to here (16th-note chase, ~65% white) until stage 2 jumps past it
   class ShowEngine {
     constructor(fixtures, genre = "auto", seed = 1) {
@@ -1196,7 +1197,7 @@
       [, this.dropPal, this.calmPal, this.strobeAmt, this.snareAmt] = g;
       let s = seed >>> 0; this.rand = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
       this.secIdx = -1; this.palette = [hsv(0), hsv(240)]; this.smooth = fixtures.map(() => ({ pan: 0.5, tilt: 0.5 })); this.first = true;
-      this.level = 0; this.drive = 0; this.lastBeat = null; this.songHue = null; this.dropN = 0;
+      this.level = 0; this.drive = 0; this.lastBeat = null; this.songHue = null; this.dropN = 0; this.buildLook = BUILD_LOOKS[0];
     }
     // colour lock: every palette in a song is built from the song's one base hue (show.py _pick_palette)
     pick(kind) {
@@ -1221,6 +1222,7 @@
       }
       this.follow(st);
       if (st.section === DROP) { this.style = this.dropStyleAt(st.section_beats, ctl.dropStyle); this.styleAuto = !DROP_STYLES.includes(ctl.dropStyle); }
+      else if (st.section === BUILD) this.buildLook = BUILD_LOOKS.includes(ctl.buildStyle) ? ctl.buildStyle : BUILD_LOOKS[mod(st.section_index, BUILD_LOOKS.length)];
       const out = this.fx.map(f => ({ i: 0, c: [1, 1, 1], hz: 0, pan: f.pan_center, tilt: f.tilt_center }));
       const look = st.section === DROP ? this.drop : st.section === BUILD ? this.build : st.section === BREAKDOWN ? this.breakdown : this.groove;
       this.fx.forEach((f, i) => look.call(this, st, f, out[i]));
@@ -1304,44 +1306,47 @@
       } else if (f.kind === "mover") { o.c = mix(B, A, wave(st.beat / 32 + f.index * 0.3)); o.i = (0.2 + 0.25 * lvl) * breathe; this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 32 + f.index * 0.37)) * 0.6 * (0.25 + 0.75 * d), 0.6); }   // no kick (vocal): nearly frozen
       else o.i = 0;
     }
+    // one of BUILD_LOOKS per build (show.py _build). Colours drain only part way to white, no strobes in builds.
     build(st, f, o) {
       let p = st.section_progress;
       if (st.next_section === DROP && st.beats_to_next !== null && st.beats_to_next <= 1) { o.i = f.kind === "wash" ? PRE_DROP_GLOW : 0; this.move(f, o, 0, 1); return; }   // the breath before the drop: pitch black (PRE_DROP_GLOW)
       if (this.stage2(st)) { this.build2(st, f, o); return; }
       if (st.build_stage2_ahead) p = Math.min(p, STAGE1_TOP);   // a stage 2 is still to come: stage 1 tops out short of its look. Other builds keep the full ramp
-      let div = p < 0.15 ? 0.25 : p < 0.3 ? 0.5 : p < 0.45 ? 1 : p < 0.6 ? 2 : p < 0.8 ? 4 : 8; div = this.flashDiv(st, div);   // 1 step/bar -> 1/32s; chase flashing always obeys the strobe-rate cap (2 Hz with strobes off)
-      const color = mix(this.palette[0], WHITE, Math.pow(p, 1.5)), sub = st.beat * div, gate = 1 - mod(sub, 1);
-      if (f.kind === "wash" && mod(st.section_index, 2) === 1) {
-        // "fill": the pars light from the outside in as the build climbs, all flashing together
-        const n = Math.max(1, f.group_size), edge = Math.min(f.index, n - 1 - f.index), lit = edge < Math.max(1, Math.ceil(p * Math.floor((n + 1) / 2) * 1.15));
-        o.c = color; o.i = Math.max((0.1 + 0.9 * p) * (lit ? gate : 0.08), st.snare * (0.4 + 0.6 * p));
-      } else if (f.kind === "wash") {
-        o.c = color;
-        if (p < 0.5) { const lit = mod(Math.floor(sub), Math.max(1, f.group_size)); o.i = (0.1 + 0.9 * p) * (lit === f.index ? 1 : 0.15) * (0.4 + 0.6 * gate); }
-        else o.i = (0.1 + 0.9 * p) * gate;
+      let div = p < 0.15 ? 0.25 : p < 0.3 ? 0.5 : p < 0.45 ? 1 : p < 0.6 ? 2 : p < 0.8 ? 4 : 8; div = this.flashDiv(st, div);   // 1 step/bar -> 1/32s; chase flashing always obeys the strobe-rate cap
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], drain = BUILD_WHITE * Math.pow(p, 1.5), color = mix(A, WHITE, drain);
+      const sub = st.beat * div, gate = 1 - mod(sub, 1), look = this.buildLook, lvl = 0.1 + 0.9 * p;
+      if (f.kind === "wash") {
+        const n = Math.max(1, f.group_size); o.c = color;
+        if (look === "fill") { const edge = Math.min(f.index, n - 1 - f.index), lit = edge < Math.max(1, Math.ceil(p * Math.floor((n + 1) / 2) * 1.15)); o.i = lvl * (lit ? gate : 0.08); }
+        else if (look === "stack") o.i = hash01(f.index * 13 + n, 11) < 0.15 + 0.85 * p ? lvl * (0.35 + 0.65 * gate) : 0.04;
+        else if (look === "split") o.i = lvl * ((f.x < 0.5) === (mod(Math.floor(sub), 2) === 0) ? gate : 0.1);
+        else if (look === "unison") { o.c = mix(mix(A, B, wave(st.beat / 8 + f.x * 0.3)), WHITE, drain); o.i = lvl * (0.25 + 0.75 * gate); }
+        else if (p < 0.5) o.i = lvl * (mod(Math.floor(sub), n) === f.index ? 1 : 0.15) * (0.4 + 0.6 * gate);
+        else o.i = lvl * gate;
         o.i = Math.max(o.i, st.snare * (0.4 + 0.6 * p));
       } else if (f.kind === "mover") {
-        o.c = color; o.i = 0.4 + 0.6 * p; const sp = 1 + 3 * p;
-        this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 8 * sp + f.index * 0.25)) * (1 - p), 0.3 + 0.7 * p);
-      } else if (f.kind === "strobe") {
-        if (p > 0.6) { o.i = (p - 0.6) / 0.4 * this.strobeAmt; o.hz = st.bpm / 60 * div; } else o.i = 0.6 * st.snare * p;
-      }
+        o.c = color; o.i = 0.4 + 0.6 * p;
+        if (look === "split") this.move(f, o, (mod(Math.floor(sub) + f.index, 2) ? 1 : -1) * 0.6 * (1 - 0.5 * p), 0.3 + 0.7 * p);
+        else if (look === "unison") { const a = 2 * Math.PI * (st.beat / 4 * (1 + 3 * p) + f.index * 0.25); this.move(f, o, Math.sin(a) * 0.8 * (1 - p), 0.3 + 0.6 * p + Math.cos(a) * 0.2 * (1 - p)); }
+        else { const sp = 1 + 3 * p; this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 8 * sp + f.index * 0.25)) * (1 - p), 0.3 + 0.7 * p); }
+      } else o.i = 0;   // no strobes (or blinders) in builds: they read as blinders before the drop
     }
     // the 2nd, more intense build stage (the sub cut out). Analysis marks it (build_stage 2); a state that doesn't say falls back to "the sub is gone"
     stage2(st) { return st.build_stage === 2 || ((st.build_stage === 0 || st.build_stage === undefined) && st.low < 0.1); }
     // stage 2 JUMPS a level (no ramp): near-white, every par bright and never fully dark, the fastest chase the strobe cap allows, movers in a
     // tight fast fan aimed up. Strobes tick only when strobes are enabled; with them off the step is carried by pars, movers and colour alone.
     build2(st, f, o) {
-      const div = this.flashDiv(st, 8), gate = 1 - mod(st.beat * div, 1), white = mix(this.palette[0], WHITE, 0.92);
+      const div = this.flashDiv(st, 8), gate = 1 - mod(st.beat * div, 1), white = mix(this.palette[0], WHITE, BUILD2_WHITE);
       if (f.kind === "wash") { o.c = white; o.i = Math.max(0.6 + 0.4 * gate, st.snare); }
       else if (f.kind === "mover") { o.c = white; o.i = 1; const n = Math.max(1, f.group_size); this.move(f, o, 0.3 * Math.sin(2 * Math.PI * (st.beat + f.index / n)), 1); }
-      else if (f.kind === "strobe") {
-        if (this.strobesOn) { o.c = WHITE; o.i = 0.7 * this.strobeAmt; o.hz = st.bpm / 60 * div; } else { o.i = 0; o.hz = 0; }
-      }
+      else { o.i = 0; o.hz = 0; }   // no strobes in builds
     }
     drop(st, f, o) {
       const sb = st.section_beats;
-      if (sb < 1) { o.c = WHITE; o.i = f.kind === "blinder" ? 0 : f.kind !== "strobe" ? 1 - 0.5 * sb : 1 - sb; this.move(f, o, (f.x - 0.5) * 0.8, -1); return; }   // IMPACT, every style
+      if (sb < 1) {   // IMPACT, every style: pars + movers slam on in the drop's two colours; no white wall, no strobes, no blinders
+        o.c = f.index % 2 === 0 ? this.palette[0] : this.palette[this.palette.length - 1]; o.i = f.kind === "wash" || f.kind === "mover" ? 1 - 0.5 * sb : 0;
+        this.move(f, o, (f.x - 0.5) * 0.8, -1); return;
+      }
       this["d_" + this.style](st, f, o);
       if (this.dropN === 1 && this.styleAuto) o.i *= f.kind === "strobe" ? 0 : DROP1_CAP;   // first drop: headroom, strobes saved for drop 2+
     }
@@ -1496,7 +1501,7 @@
   // Re-renders the show for a sequence of per-frame music states (30 fps). Returns {fx, st} in the same byte layout
   // the page decodes from the demo JSON: fx = frames*fixtures*6 bytes, st = frames*13 bytes.
   function renderShow(states, genre, dropStyle = "auto", opts = {}) {
-    const rig = opts.rig || demoRig(), frames = states.length, ctl = { maxStrobe: opts.maxStrobe || 10, dropStyle };
+    const rig = opts.rig || demoRig(), frames = states.length, ctl = { maxStrobe: opts.maxStrobe || 10, dropStyle, buildStyle: opts.buildStyle || "auto" };
     const out = { fx: new Uint8Array(frames * rig.length * 6), st: new Uint8Array(frames * 13) }, eng = new ShowEngine(rig, genre);
     for (let fi = 0; fi < frames; fi++) { const st = states[fi]; packFx(rig, eng.render(st, ctl), fi, fi / FPS, out.fx); packSt(st, fi, out.st); }
     return out;
@@ -1530,6 +1535,6 @@
     };
   }
 
-  const api = { BLINDER_COLOR, extractFeatures, analyzeOffline, labelSections, LiveSections, simulateLiveBars, LiveAnalyzer, ShowEngine, demoRig, analyzeTrack, renderShow, frameTime, DROP_STYLES, DROP_ROTATION, SECTIONS, GENRES, FPS };
+  const api = { BLINDER_COLOR, extractFeatures, analyzeOffline, labelSections, LiveSections, simulateLiveBars, LiveAnalyzer, ShowEngine, demoRig, analyzeTrack, renderShow, frameTime, DROP_STYLES, DROP_ROTATION, BUILD_LOOKS, SECTIONS, GENRES, FPS };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.Jaylights = api;
 })(typeof self !== "undefined" ? self : globalThis);

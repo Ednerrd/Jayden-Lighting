@@ -143,6 +143,12 @@
       <option value="sweep">Sweep</option><option value="half_time_heavy">Half-time heavy</option>
       <option value="crowd_sweep">Crowd sweep</option><option value="ripple">Ripple</option><option value="color_bomb">Color bomb</option><option value="flyout">Flyout</option><option value="ballyhoo">Ballyhoo</option>
     </select>
+    <label for="buildStyle" class="label">Build style</label>
+    <select id="buildStyle" aria-label="Build style">
+      <option value="auto">Auto (a different one each build)</option>
+      <option value="chase">Chase</option><option value="fill">Fill (outside in)</option><option value="stack">Stack (pars join bar by bar)</option>
+      <option value="split">Split (left vs right)</option><option value="unison">Unison (whole rig breathes)</option>
+    </select>
   </div>
 
   <div class="dropzone" id="dropzone">
@@ -219,7 +225,7 @@
 const SEC_COL = { intro: "#6b7cff", groove: "#22d3ee", breakdown: "#a78bfa", build: "#fbbf24", drop: "#f43f5e", outro: "#64748b" };
 const $ = id => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
-let meta = null, cache = {}, show = null, track = "house", mode = "pre", dropStyle = "auto";
+let meta = null, cache = {}, show = null, track = "house", mode = "pre", dropStyle = "auto", buildStyle = "auto";
 const DEMO_GENRE = { house: "house", dubstep: "dubstep", trap: "trap" };
 let audio = new Audio(), started = false, blackout = false, strobes = true;
 let W = 0, H = 0;
@@ -247,7 +253,8 @@ const ANALYSIS_STEPS = { "Listening": [0.05, 0.45], "Finding the beat and the dr
 const analysisProgress = async (label, p) => { const [a, b] = ANALYSIS_STEPS[label] || [0, 1]; busy(label, a + (b - a) * p); await yieldUI(); };
 // Music states are analyzed once per track; the lights are re-rendered from them whenever the drop style changes.
 function renderShows(entry) {
-  entry.out = { pre: Jaylights.renderShow(entry.states.pre, entry.genre, dropStyle), live: Jaylights.renderShow(entry.states.live, entry.genre, dropStyle) };
+  const o = { buildStyle };
+  entry.out = { pre: Jaylights.renderShow(entry.states.pre, entry.genre, dropStyle, o), live: Jaylights.renderShow(entry.states.live, entry.genre, dropStyle, o) };
 }
 async function loadTrack(key) {
   if (!cache[key]) {
@@ -320,6 +327,7 @@ function selectDropStyle(v) {
   dropStyle = v; if (show) renderShows(show);
 }
 $("dropStyle").onchange = e => selectDropStyle(e.target.value);
+$("buildStyle").onchange = e => { buildStyle = e.target.value; if (show) renderShows(show); };
 function selectMode(m) {
   mode = m; document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
 }

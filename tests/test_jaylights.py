@@ -160,7 +160,8 @@ def test_every_drop_style_renders_a_whole_track(style, rig_kinds):
         if drop_t - 0.3 < t < drop_t - 0.05:
             assert all(s.intensity == 0 for s in states), "blackout right before the drop"
         if drop_t + 0.02 < t < drop_t + 0.1:
-            assert max(s.intensity for s in states) > (0.7 if rig_kinds == "strobe" else 0.85), "impact on the drop"
+            if rig_kinds != "strobe":   # the impact is pars + movers only (no strobes)
+                assert max(s.intensity for s in states) > 0.85, "impact on the drop"
         if drop_t + 1.0 < t < drop_end:
             peak = max(peak, max(s.intensity for s in states))
     assert peak > 0.5, "style does something strong on this rig"
@@ -569,14 +570,16 @@ def test_build_stage2_steps_up_with_strobes_on():
     m1, lo1, w1 = stats(s1)
     m2, lo2, w2 = stats(s2)
     assert m2 > m1 + 0.15 and lo2 >= 0.55 and lo1 < 0.3, (m1, lo1, m2, lo2)   # pars: brighter and never dark
-    assert w2 > w1 + 0.2 and w2 > 0.85, (w1, w2)                              # colour: near-white
+    assert w2 > w1 + 0.1 and w2 >= 0.69, (w1, w2)                             # colour: paler (never a white wall)
     mv = [i for i, k in enumerate(kinds) if k == "mover"]
     assert all(fs[i].intensity == 1.0 for _, fs in s2 for i in mv)
-    assert any(fs[i].strobe_hz > 0 for _, fs in s2 for i, k in enumerate(kinds) if k == "strobe")   # strobes tick
+    assert all(fs[i].intensity == 0 for _, fs in s1 + s2 for i, k in enumerate(kinds) if k in ("strobe", "blinder"))   # no strobes in builds
     assert all(fs[i].strobe_hz <= ctl.max_strobe_hz for _, fs in s2 for i in range(len(kinds)))
 
 
 def test_single_stage_build_keeps_the_full_ramp_and_two_stage_build_is_capped():
+    from jaylights.show import BUILD_WHITE
+
     ctl = Controls()
     kinds = [f.kind for f in load_rig(None).fixtures]
     wash = [i for i, k in enumerate(kinds) if k == "wash"]
@@ -586,7 +589,7 @@ def test_single_stage_build_keeps_the_full_ramp_and_two_stage_build_is_capped():
         return (np.mean([min(fs[i].r, fs[i].g, fs[i].b) for _, fs in fr for i in wash]),
                 np.mean([fs[i].intensity for _, fs in fr for i in wash]))
     w_single, i_single = look()                              # no stage 2 ahead: the original ramp at p = 0.95
-    assert w_single == pytest.approx(0.95 ** 1.5, abs=0.02)  # colour ~93% white, as before this change
+    assert w_single == pytest.approx(BUILD_WHITE * 0.95 ** 1.5, abs=0.02)  # colour drains only part way to white
     # chase speed is limited by the strobe-rate cap (10 Hz at 140 BPM = 16ths, never 32nds): the washes still gate
     # dark between subdivisions and peak high, but never flash faster than the cap
     fr = _build_frames(1, ctl, section_progress=0.95, beats=4.0)
@@ -595,9 +598,9 @@ def test_single_stage_build_keeps_the_full_ramp_and_two_stage_build_is_capped():
     flashes = sum(1 for x, y in zip(vals, vals[1:]) if y > x + 0.3)   # rising edges
     assert flashes / (4.0 * 60 / 140) <= ctl.max_strobe_hz + 0.5, flashes
     w_cap, _ = look(build_stage2_ahead=True)                 # a stage 2 is coming: stage 1 tops out at 0.74
-    assert w_cap == pytest.approx(0.74 ** 1.5, abs=0.02) and w_cap < w_single - 0.2
+    assert w_cap == pytest.approx(BUILD_WHITE * 0.74 ** 1.5, abs=0.02) and w_cap < w_single - 0.1
     w2 = np.mean([min(fs[i].r, fs[i].g, fs[i].b) for _, fs in _build_frames(2, ctl, section_progress=0.95) for i in wash])
-    assert w2 > 0.9 > w_cap + 0.2                            # stage 2 jumps past the capped stage 1
+    assert w2 > w_single > w_cap + 0.1                       # stage 2 jumps past the capped stage 1
 
 
 def test_build_stage2_with_strobes_off_has_no_strobe_output_but_still_steps_up():
@@ -614,7 +617,7 @@ def test_build_stage2_with_strobes_off_has_no_strobe_output_but_still_steps_up()
         # still obviously a step up from pars / movers / colour alone, and no fast wash flashing (cap 2 Hz)
         par = lambda frames: np.mean([fs[i].intensity for _, fs in frames for i, k in enumerate(kinds) if k == "wash"])
         white = lambda frames: np.mean([min(fs[i].r, fs[i].g, fs[i].b) for _, fs in frames for i, k in enumerate(kinds) if k == "wash"])
-        assert par(s2) > par(s1) + 0.15 and white(s2) > white(s1) + 0.2
+        assert par(s2) > par(s1) + 0.15 and white(s2) > white(s1) + 0.1
     # the blinders flag alone must not touch the washes' step: blinders stay dark through stage 2 anyway
     assert all(fs[i].intensity == 0 for _, fs in _build_frames(2, Controls(blinders=False)) for i, k in enumerate(kinds) if k == "blinder")
 
@@ -884,7 +887,8 @@ def test_show_python_matches_js_on_every_look(tmp_path):
         cases.append(("auto", frames("groove", si, 0.0, quiet=True)))
     cases.append(("auto", frames("breakdown", 1, 0.0, next_section="build", beats_to_next=20.0)))
     cases.append(("auto", frames("breakdown", 2, 0.0)))
-    cases.append(("auto", frames("build", 5, 0.0, build_stage=1, next_section=DROP, beats_to_next=30.0)))
+    for si in range(5):   # every build look (BUILD_LOOKS by section index)
+        cases.append(("auto", frames("build", si, 0.0, build_stage=1, next_section=DROP, beats_to_next=30.0)))
     for style in DROP_STYLES:
         cases.append((style, frames("drop", 2, 4.0)))
     cases.append(("auto", frames("drop", 2, 4.0)))   # auto on the first drop: capped, strobes saved
@@ -1016,3 +1020,25 @@ def test_vibe_rules_color_lock_restraint_and_saved_drops():
     assert max(fr[i].intensity for fr in drop_frames("auto", 0) for i in pars) <= 0.85 + 1e-9
     assert max(fr[i].intensity for fr in drop_frames("auto", 2) for i in strobes) > 0
 
+
+
+def test_no_white_flash_or_strobes_around_the_drop():
+    """Edward kept seeing "blinders" before the drop: the build's white wall + strobe ramp and the white impact.
+    Builds never go past BUILD2_WHITE white, strobes/blinders stay dark through every build look and the impact,
+    and the impact is in colour."""
+    from jaylights.show import BUILD2_WHITE, BUILD_LOOKS
+    from jaylights.state import MusicState
+
+    fixtures = load_rig(None).fixtures
+    for look in BUILD_LOOKS:
+        eng = ShowEngine(fixtures, "melodic")
+        for k in range(120):
+            beat = 100 + k * 0.1
+            st = MusicState(section="build" if k < 100 else "drop", section_index=3 if k < 100 else 4, section_beats=k * 0.1 if k < 100 else (k - 100) * 0.1,
+                            beat=beat, beat_in_bar=beat % 4, bar=int(beat // 4), section_progress=min(1, k / 100), kick=0.6, snare=0.8 if k % 4 == 0 else 0,
+                            next_section="drop", beats_to_next=max(0.0, 10 - k * 0.1), energy=0.8, build_stage=2 if k > 80 else 1)
+            for f, fs in zip(fixtures, eng.render(st, Controls(build_style=look))):
+                if f.kind in ("strobe", "blinder"):
+                    assert fs.intensity == 0, (look, k, f.kind)
+                if fs.intensity > 0.05:
+                    assert min(fs.r, fs.g, fs.b) <= BUILD2_WHITE + 1e-6, (look, k, f.name, fs)

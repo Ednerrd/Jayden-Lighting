@@ -9,10 +9,11 @@ Each section has its own look, like a lighting designer would program it:
   breakdown       one calm look that follows the music: slow colour waves breathing with the level,
                   a gentle pulse only if the kick is still in, sparkles on real hi-hats, warming
                   toward white as a build gets close
-  build           chase speeds up (1 step per bar -> 1/2 bar -> 1/4 -> 1/8 -> 1/16 -> 1/32) with the snare roll ("fill" builds
-                  light the pars from the outside in instead), colour drains to white, movers aim
-                  up, strobes ramp in, then BLACKOUT on the last beat before the drop (pre-analyzed mode)
-  drop            white impact flash, then one of the DROP_STYLES (pump, chase, split,
+  build           one of BUILD_LOOKS per build: chase, fill (outside in), stack (more pars join every bar), split
+                  (halves trade), unison (whole rig breathes, colours roll). Steps speed up 1 per bar -> 1/32s with
+                  the snare roll, colour drains PART way to white, movers aim up, no strobes, then BLACKOUT on the
+                  last beat before the drop (pre-analyzed mode)
+  drop            colour impact (pars + movers, no white wall, no strobes), then one of the DROP_STYLES (pump, chase, split,
                   strobe_hell, fan_blast, rainbow_chase, blackout_stabs, sweep,
                   half_time_heavy, crowd_sweep, ripple, color_bomb, flyout, ballyhoo). "auto" rotates a genre-suited
                   subset every 8 bars; Controls.drop_style locks one.
@@ -53,6 +54,9 @@ from .state import BREAKDOWN, BUILD, DROP, INTRO, OUTRO, MusicState
 
 WHITE = (1.0, 1.0, 1.0)
 WARM = (1.0, 0.75, 0.45)   # warm white / CTO, the colour a flyout fades to
+BUILD_LOOKS = ("chase", "fill", "stack", "split", "unison")   # one per build, by section index (Controls.build_style locks one)
+BUILD_WHITE = 0.55    # builds drain toward white only this far, stage 2 to BUILD2_WHITE (full white read as blinders)
+BUILD2_WHITE = 0.7
 STAGE1_TOP = 0.74   # a build with a stage 2 to come ramps up to here (16th-note chase, ~65% white) until stage 2 jumps past it
 
 # hue sets (degrees). Each palette is a list of colours the looks pick from.
@@ -131,6 +135,7 @@ class Controls:
     movement: float = 1.0     # 0 = movers stay home
     drop_style: str = "auto"  # "auto" (genre rotation) or one of DROP_STYLES to lock it
     blinders: bool = True     # False = audience blinders stay dark (independent of the strobe switch)
+    build_style: str = "auto" # "auto" (a different look each build) or one of BUILD_LOOKS
 
 
 class ShowEngine:
@@ -152,6 +157,7 @@ class ShowEngine:
         self._song_hue = None   # the song's base hue (picked at its first section)
         self._drop_n = 0        # drops so far in this song
         self._style_auto = True
+        self._build_look = BUILD_LOOKS[0]
 
     # ------------------------------------------------------------------
     def _pick_palette(self, kind: str):
@@ -194,6 +200,8 @@ class ShowEngine:
         if st.section == DROP:
             self._style = self.drop_style_at(st.section_beats, ctl.drop_style)
             self._style_auto = ctl.drop_style not in DROP_STYLES
+        elif st.section == BUILD:
+            self._build_look = ctl.build_style if ctl.build_style in BUILD_LOOKS else BUILD_LOOKS[st.section_index % len(BUILD_LOOKS)]
         out = [FixtureState(pan=f.pan_center, tilt=f.tilt_center) for f in self.fixtures]
         look = {
             DROP: self._drop, BUILD: self._build, BREAKDOWN: self._breakdown,
@@ -352,38 +360,55 @@ class ShowEngine:
             p = min(p, STAGE1_TOP)
         div = 0.25 if p < 0.15 else 0.5 if p < 0.3 else 1 if p < 0.45 else 2 if p < 0.6 else 4 if p < 0.8 else 8   # 1 step/bar -> 1/32s
         div = self._flash_div(st, div)       # chase flashing always obeys the strobe-rate cap (2 Hz with strobes off)
-        color = mix(self.palette[0], WHITE, p ** 1.5)
+        A, B = self.palette[0], self.palette[-1]
+        drain = BUILD_WHITE * p ** 1.5       # colours drain toward white, but never all the way (no blinder look)
+        color = mix(A, WHITE, drain)
         sub = st.beat * div
         gate = 1.0 - (sub % 1.0)            # sharp attack, decays until the next subdivision
-        if f.kind in (WASH, DIMMER) and st.section_index % 2 == 1:
-            # "fill": the pars light from the outside in as the build climbs, all flashing together
+        look = self._build_look
+        lvl = 0.1 + 0.9 * p
+        if f.kind in (WASH, DIMMER):
             n = max(1, f.group_size)
-            edge = min(f.index, n - 1 - f.index)
-            lit = edge < max(1, math.ceil(p * ((n + 1) // 2) * 1.15))
             fs.set_color(color)
-            fs.intensity = max((0.1 + 0.9 * p) * (gate if lit else 0.08), st.snare * (0.4 + 0.6 * p))
-        elif f.kind in (WASH, DIMMER):
-            fs.set_color(color)
-            if p < 0.5:
-                # chase across the group, faster as the build goes
-                lit = int(sub) % max(1, f.group_size)
-                on = 1.0 if lit == f.index else 0.15
-                fs.intensity = (0.1 + 0.9 * p) * on * (0.4 + 0.6 * gate)
+            if look == "fill":
+                # the pars light from the outside in as the build climbs, all flashing together
+                edge = min(f.index, n - 1 - f.index)
+                lit = edge < max(1, math.ceil(p * ((n + 1) // 2) * 1.15))
+                fs.intensity = lvl * (gate if lit else 0.08)
+            elif look == "stack":
+                # bar by bar more pars join in (a fixed shuffled order), the lit ones flash with the chase
+                lit = _hash01(f.index * 13 + n, 11) < 0.15 + 0.85 * p
+                fs.intensity = lvl * (0.35 + 0.65 * gate) if lit else 0.04
+            elif look == "split":
+                # left and right halves trade on every step, faster and faster
+                on = (f.x < 0.5) == (int(sub) % 2 == 0)
+                fs.intensity = lvl * (gate if on else 0.1)
+            elif look == "unison":
+                # the whole rig breathes together on each step while the two colours roll across it
+                fs.set_color(mix(mix(A, B, wave(st.beat / 8 + f.x * 0.3)), WHITE, drain))
+                fs.intensity = lvl * (0.25 + 0.75 * gate)
+            elif p < 0.5:   # "chase": one light runs across the group, faster as the build goes
+                on = 1.0 if int(sub) % n == f.index else 0.15
+                fs.intensity = lvl * on * (0.4 + 0.6 * gate)
             else:
-                fs.intensity = (0.1 + 0.9 * p) * gate
+                fs.intensity = lvl * gate
             fs.intensity = max(fs.intensity, st.snare * (0.4 + 0.6 * p))
         elif f.kind == MOVER:
             fs.set_color(color)
             fs.intensity = 0.4 + 0.6 * p
-            speed = 1 + 3 * p
-            self._move(f, fs, math.sin(2 * math.pi * (st.beat / 8 * speed + f.index * 0.25)) * (1 - p),
-                       0.3 + 0.7 * p)
-        elif f.kind == STROBE:
-            if p > 0.6:
-                fs.intensity = (p - 0.6) / 0.4 * self.strobe_amt
-                fs.strobe_hz = st.bpm / 60 * div
+            if look == "split":
+                # crossing X that flips on every step
+                self._move(f, fs, (1 if (int(sub) + f.index) % 2 else -1) * 0.6 * (1 - 0.5 * p), 0.3 + 0.7 * p)
+            elif look == "unison":
+                # circles that shrink and speed up as they rise
+                a = 2 * math.pi * (st.beat / 4 * (1 + 3 * p) + f.index * 0.25)
+                self._move(f, fs, math.sin(a) * 0.8 * (1 - p), 0.3 + 0.6 * p + math.cos(a) * 0.2 * (1 - p))
             else:
-                fs.intensity = 0.6 * st.snare * p
+                speed = 1 + 3 * p
+                self._move(f, fs, math.sin(2 * math.pi * (st.beat / 8 * speed + f.index * 0.25)) * (1 - p),
+                           0.3 + 0.7 * p)
+        else:
+            fs.intensity = 0.0   # no strobes (or blinders) in builds: Edward read them as blinders before the drop
 
     @staticmethod
     def _stage2(st: MusicState) -> bool:
@@ -392,12 +417,12 @@ class ShowEngine:
         return st.build_stage == 2 or (st.build_stage == 0 and st.low < 0.1)
 
     def _build2(self, st: MusicState, f: Fixture, fs: FixtureState, p: float):
-        """Stage 2 JUMPS a level (no ramp): near-white, every par bright and never fully dark, the fastest
-        chase the strobe cap allows, movers in a tight fast fan aimed up. Strobes tick only when strobes are
-        enabled; with them off the step is carried by pars, movers and colour alone."""
+        """Stage 2 JUMPS a level (no ramp): pale (BUILD2_WHITE), every par bright and never fully dark, the fastest
+        chase the strobe cap allows, movers in a tight fast fan aimed up. No strobes: the step is carried by
+        pars, movers and colour."""
         div = self._flash_div(st, 8)
         gate = 1.0 - ((st.beat * div) % 1.0)
-        white = mix(self.palette[0], WHITE, 0.92)
+        white = mix(self.palette[0], WHITE, BUILD2_WHITE)
         if f.kind in (WASH, DIMMER):
             fs.set_color(white)
             fs.intensity = max(0.6 + 0.4 * gate, st.snare)
@@ -407,22 +432,18 @@ class ShowEngine:
             n = max(1, f.group_size)
             # tight fan (narrow, spread across the group), swept fast: one cycle per beat
             self._move(f, fs, 0.3 * math.sin(2 * math.pi * (st.beat + f.index / n)), 1.0)
-        elif f.kind == STROBE:
-            if self._strobes_on:
-                fs.set_color(WHITE)
-                fs.intensity = 0.7 * self.strobe_amt
-                fs.strobe_hz = st.bpm / 60 * div
-            else:
-                fs.intensity = 0.0
-                fs.strobe_hz = 0.0
+        else:
+            fs.intensity = 0.0
+            fs.strobe_hz = 0.0
 
     def _drop(self, st: MusicState, f: Fixture, fs: FixtureState):
         sb = st.section_beats
         if sb < 1.0:
-            # IMPACT (every style): everything white, full, decaying over the first beat
+            # IMPACT (every style): pars and movers slam on in the drop's two colours, decaying over the first beat.
+            # No white wall, no strobes, no blinders (Edward: it read as blinders)
             hit = 1.0 - 0.5 * sb
-            fs.set_color(WHITE)
-            fs.intensity = 0.0 if f.kind == BLINDER else hit if f.kind != STROBE else 1.0 - sb   # blinders stay dark (Edward asked)
+            fs.set_color(self.palette[0] if f.index % 2 == 0 else self.palette[-1])
+            fs.intensity = hit if f.kind in (WASH, DIMMER, MOVER) else 0.0
             # every mover snaps to aim straight at the crowd, slightly fanned out
             self._move(f, fs, (f.x - 0.5) * 0.8, -1.0)
             return
