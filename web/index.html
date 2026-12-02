@@ -217,7 +217,7 @@
     </div>
   </div>
 
-  <p class="notes"><b>What you're looking at:</b> the virtual rig has 8 RGBW pars on the truss, 4 moving heads, 2 strobes and 6 floor uplights. Every light value here came out of the same code that drives real DMX. The two test tracks are synthesized (and analyzed here in the browser, like yours), so their "real structure" lane is known exactly. Your own tracks get analyzed on this device with the same code, ported from Python. <b>Pre-analyzed</b> reads the whole song first and blacks out the beat before each drop. <b>Live</b> hears it as it plays, so its colors in the bottom lane show when it figured each section out.</p>
+  <p class="notes"><b>What you're looking at:</b> the virtual rig is the max home rig: 6 MAC Auras (2 on floor stands), 8 pars on the truss and 6 floor uplights, with a small DJ booth center stage (just scenery: its LED strip picks up the room's color and pulses on the kick). Every light value here came out of the same code that drives real DMX. The two test tracks are synthesized (and analyzed here in the browser, like yours), so their "real structure" lane is known exactly. Your own tracks get analyzed on this device with the same code, ported from Python. <b>Pre-analyzed</b> reads the whole song first and blacks out the beat before each drop. <b>Live</b> hears it as it plays, so its colors in the bottom lane show when it figured each section out.</p>
 </div>
 
 <script src="engine.js"></script>
@@ -389,7 +389,8 @@ function draw() {
   const t = meta.tracks[track], nF = meta.fixtures.length;
   const fi = Math.min(t.frames - 1, Math.max(0, Math.floor(audio.currentTime * meta.fps)));
   const data = show.out[mode], fx = data.fx, st = data.st, so = fi * 13;
-  if (view === "crowd") drawCrowd(fx, fi, nF, s); else drawSide(fx, fi, nF, s, trussY, floorY);
+  const kick = started ? st[so + 5] / 255 : 0;
+  if (view === "crowd") drawCrowd(fx, fi, nF, s, kick); else drawSide(fx, fi, nF, s, trussY, floorY, kick);
   hud(st, so, t);
 }
 
@@ -431,7 +432,64 @@ function flare(x, y, r, c, a) {
   ctx.fillStyle = g; ctx.fillRect(x - r * 2.2, y - Math.max(1, r * 0.03), r * 4.4, Math.max(2, r * 0.06));
 }
 const WARM = [255, 214, 150];
-function drawCrowd(fx, fi, nF, s) {
+// the booth's LED strip takes the most saturated lit color in the room (averaging teal + magenta just makes mud)
+function moodColor(m) { return m[3] > 2 ? [m[0], m[1], m[2]] : [90, 80, 160]; }
+function poly(pts, fill) { ctx.fillStyle = fill; ctx.beginPath(); pts.forEach((p, i) => { const q = project(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.closePath(); ctx.fill(); }
+// ---------- small DJ booth, center stage in front of the truss (visual only: no DMX fixtures) ----------
+// Table 1.8 m wide, 1.0 m tall, front face at z = 0.9. The DJ stands behind it and nods on the kick.
+function drawBooth3D(c, kick, s) {
+  ctx.globalCompositeOperation = "source-over";
+  const L = -0.9, R = 0.9, T = 1.0, zf = 0.9, zb = 0.3, nod = kick * 0.05;
+  // DJ: body, head (nodding), one hand on the mixer, headphones
+  poly([[-0.28, T, 0], [0.28, T, 0], [0.24, 1.5, 0], [-0.24, 1.5, 0]], "#06060b");
+  const hd = project([0, 1.68 - nod, 0]);
+  ctx.fillStyle = "#06060b"; ctx.beginPath(); ctx.ellipse(hd[0], hd[1], 0.12 * hd[2], 0.15 * hd[2], 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#16161f"; ctx.lineWidth = Math.max(1.5, 0.035 * hd[2]);
+  ctx.beginPath(); ctx.arc(hd[0], hd[1], 0.14 * hd[2], Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+  const arm = kick > 0.4 ? [[0.22, 1.45, 0], [0.32, 2.05, 0.05], [0.4, 2.05, 0.05], [0.3, 1.42, 0]]   // fist pump on the big hits
+                         : [[0.22, 1.45, 0], [0.18, T + 0.05, 0.5], [0.28, T + 0.05, 0.5], [0.3, 1.4, 0]];
+  poly(arm, "#06060b");
+  // table top + the gear on it
+  poly([[L, T, zb], [R, T, zb], [R, T, zf], [L, T, zf]], "#14141d");
+  for (const dx of [-0.55, 0.55]) {  // two decks, platters lit by the room
+    const q = project([dx, T + 0.02, 0.6]);
+    ctx.fillStyle = "#0b0b12"; ctx.beginPath(); ctx.ellipse(q[0], q[1], 0.19 * q[2], 0.05 * q[2], 0, 0, Math.PI * 2); ctx.fill();
+    ctx.strokeStyle = rgba(c, 0.55); ctx.lineWidth = Math.max(1, 0.012 * q[2]); ctx.stroke();
+  }
+  poly([[-0.25, T, 0.4], [0.25, T, 0.4], [0.25, T + 0.04, 0.82], [-0.25, T + 0.04, 0.82]], "#1d1e2a");  // mixer
+  ctx.globalCompositeOperation = "lighter";
+  for (let k = 0; k < 4; k++) {  // channel meters jump on the kick
+    const lvl = 0.25 + 0.75 * kick * (0.7 + 0.3 * Math.sin(k * 2.1));
+    const a = project([-0.15 + k * 0.1, T + 0.05, 0.75]), b = project([-0.15 + k * 0.1, T + 0.05, 0.75 - 0.3 * lvl]);
+    ctx.strokeStyle = rgba(k % 3 ? [80, 255, 140] : [255, 90, 70], 0.9); ctx.lineWidth = Math.max(1, 0.02 * a[2]);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  const lap = project([0, T + 0.25, 0.35]); glow(lap[0], lap[1], 0.5 * lap[2], [140, 170, 255], 0.18);  // laptop glow on the DJ
+  // front face + LED strip that follows the room color and pulses on the kick
+  ctx.globalCompositeOperation = "source-over";
+  poly([[L, 0, zf], [R, 0, zf], [R, T, zf], [L, T, zf]], "#0d0d15");
+  ctx.globalCompositeOperation = "lighter";
+  const a0 = project([L + 0.05, T - 0.08, zf]), a1 = project([R - 0.05, T - 0.08, zf]), lw = Math.max(2, 0.04 * a0[2]);
+  const g = ctx.createLinearGradient(a0[0], 0, a1[0], 0);
+  g.addColorStop(0, rgba(c, 0)); g.addColorStop(0.15, rgba(c, 0.5 + 0.5 * kick)); g.addColorStop(0.85, rgba(c, 0.5 + 0.5 * kick)); g.addColorStop(1, rgba(c, 0));
+  ctx.fillStyle = g; ctx.fillRect(a0[0], a0[1] - lw / 2, a1[0] - a0[0], lw);
+  const mid = project([0, 0.55, zf]); glow(mid[0], mid[1], 0.9 * mid[2], c, 0.08 + 0.12 * kick);
+  ctx.globalCompositeOperation = "source-over";
+}
+function drawBoothSide(c, kick, s, floorY) {
+  ctx.globalCompositeOperation = "source-over";
+  const x = W * 0.5, w = 96 * s, h = 52 * s, top = floorY - h, nod = kick * 4 * s;
+  ctx.fillStyle = "#06060b";  // DJ behind the table
+  ctx.fillRect(x - 13 * s, top - 34 * s, 26 * s, 34 * s);
+  ctx.beginPath(); ctx.arc(x, top - 44 * s + nod, 10 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#1d1e2a"; ctx.fillRect(x - w / 2 - 4 * s, top - 5 * s, w + 8 * s, 6 * s);  // table top
+  ctx.fillStyle = "#0d0d15"; ctx.fillRect(x - w / 2, top + 1, w, h - 1);                         // front face
+  ctx.globalCompositeOperation = "lighter";
+  ctx.fillStyle = rgba(c, 0.5 + 0.5 * kick); ctx.fillRect(x - w / 2 + 6 * s, top + 6 * s, w - 12 * s, 3 * s);
+  glow(x, top + h * 0.5, 60 * s, c, 0.06 + 0.1 * kick);
+  ctx.globalCompositeOperation = "source-over";
+}
+function drawCrowd(fx, fi, nF, s, kick) {
   ctx.globalCompositeOperation = "source-over";
   const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#030308"); bg.addColorStop(1, "#0b0b14");
   ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
@@ -443,7 +501,7 @@ function drawCrowd(fx, fi, nF, s) {
   for (const sx of [-5.4, 5.4]) { const a = project([sx, 5, 0]), b = project([sx, 0, 0]); ctx.fillRect(a[0] - 3 * s, a[1], 6 * s, b[1] - a[1]); }
 
   ctx.globalCompositeOperation = "lighter";
-  let flash = 0, warm = 0, haze = 0;
+  let flash = 0, warm = 0, haze = 0; const mood = [0, 0, 0, 0];
   meta.fixtures.forEach((f, i) => {
     const o = (fi * nF + i) * 6;
     let a = blackout || !started ? 0 : fx[o] / 255;
@@ -452,6 +510,7 @@ function drawCrowd(fx, fi, nF, s) {
     const floor = f.y > 0.5, X = (f.x - 0.5) * 10;
     const p = floor ? [X, 0.25, -0.5] : [X, 4.85, 0];
     haze += a;
+    if (f.kind !== "strobe" && f.kind !== "blinder") { const sat = a * (Math.max(...c) - Math.min(...c) + 40); if (sat > mood[3]) { mood[0] = c[0]; mood[1] = c[1]; mood[2] = c[2]; mood[3] = sat; } }
     if (f.kind === "mover") {
       // tilt toward the crowd is +, so beams swing out over the floor at us; pan swings sideways
       const th = (tilt - 0.5) * 6, ph = (pan - 0.5) * 9;
@@ -484,6 +543,7 @@ function drawCrowd(fx, fi, nF, s) {
       const P = project(p); glow(P[0], P[1], 13 * s, c, 0.95 * a + 0.04);
     }
   });
+  drawBooth3D(moodColor(mood), kick, s);
   // haze in the air + blinder / strobe wash over the room
   ctx.fillStyle = `rgba(160,170,255,${Math.min(0.06, haze * 0.004)})`; ctx.fillRect(0, 0, W, H);
   if (warm > 0.05 && !blackout) { ctx.fillStyle = `rgba(255,214,150,${0.22 * warm})`; ctx.fillRect(0, 0, W, H); }
@@ -491,15 +551,16 @@ function drawCrowd(fx, fi, nF, s) {
 }
 
 // ---------- side view (the original) ----------
-function drawSide(fx, fi, nF, s, trussY, floorY) {
+function drawSide(fx, fi, nF, s, trussY, floorY, kick) {
   ctx.globalCompositeOperation = "lighter";
-  let flash = 0;
+  let flash = 0; const mood = [0, 0, 0, 0];
   meta.fixtures.forEach((f, i) => {
     const o = (fi * nF + i) * 6;
     let a = blackout || !started ? 0 : fx[o] / 255;
     if (f.kind === "strobe" && !strobes) a *= 0.25;
     const c = [fx[o + 1], fx[o + 2], fx[o + 3]], pan = fx[o + 4] / 255, tilt = fx[o + 5] / 255;
     const x = W * (0.05 + 0.9 * f.x), floor = f.y > 0.5, y = floor ? floorY - 5 : trussY + 4;
+    if (f.kind !== "strobe" && f.kind !== "blinder") { const sat = a * (Math.max(...c) - Math.min(...c) + 40); if (sat > mood[3]) { mood[0] = c[0]; mood[1] = c[1]; mood[2] = c[2]; mood[3] = sat; } }
     if (f.kind === "mover") {
       let ang = Math.max(-1.35, Math.min(1.35, (pan - 0.5) * 7 + (tilt - 0.5) * 2.5 * (i % 2 ? 1 : -1)));
       const len = (floorY - trussY) / Math.max(0.35, Math.cos(ang));
@@ -522,6 +583,7 @@ function drawSide(fx, fi, nF, s, trussY, floorY) {
       glow(x, y, 16 * s, c, 0.95 * a + 0.04);
     }
   });
+  drawBoothSide(moodColor(mood), kick, s, floorY);
   if (flash > 0.05 && strobes && !blackout) { ctx.fillStyle = `rgba(255,255,255,${0.1 * flash})`; ctx.fillRect(0, 0, W, H); }
   ctx.globalCompositeOperation = "source-over";
 }

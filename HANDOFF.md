@@ -5,11 +5,12 @@ Context for the next session picking this project up.
 ## The project
 Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop foreman at a production company, lives in SF and is on Windows. They play house, dubstep, trap, progressive and so on, for fun. The software listens to music, finds beats and sections (intro, groove, breakdown, build, **drop**, outro), and drives DMX lights.
 
-- **Branch:** `claude/wonderful-lovelace-2zmh5v` (continues `claude/pensive-ptolemy-mojn9s` ← `claude/jaylights-handoff-wuia4d`). Everything is committed and pushed. No PR has been opened.
+- **Branch:** `claude/trusting-cerf-txt84g` (continues `claude/wonderful-lovelace-2zmh5v` ← `claude/pensive-ptolemy-mojn9s` ← `claude/jaylights-handoff-wuia4d`). Everything is committed and pushed. No PR has been opened.
 - **Browser test page:** https://claude.ai/artifact/TuE4DvjziUAr8DNTuH1uyE
   - It is published from the files in `web/` plus the demo assets built by `python web/build_demo.py <dir>`.
   - It has three demo tracks (clean house 126, plus realistic dubstep 140 and trap 140), and you can drop in your own track, which is analyzed in the browser.
   - It has pre-analyzed and live modes, a drop-style picker, a **build-style picker**, a Front (3D, from the dance floor, no audience) or Side view, a **Mark** button (M key) and a **Copy analysis** button.
+  - It has a **small DJ booth** center stage in both views (scenery only, not a DMX fixture): a DJ who nods on the kick and fist-pumps on big hits, two decks, a mixer with meters, and a front LED strip that takes the most saturated lit colour in the room and pulses on the kick. `drawBooth3D` / `drawBoothSide` in index.html.
   - It shows the **ideal rig** (`idealRig()` in engine.js = `rigs/icm_max.toml`: 6 Auras with 2 on floor stands aiming up, 8 truss pars, 6 floor uplights, no strobes, no blinders). Python's `load_rig(None)` demo rig is unchanged (the tests use it).
   - Local preview: `python web/build_demo.py <dir>`, copy index.html + engine.js in, serve it over http, and drive it with Playwright (`seek(t)`, `audio`, `show` are page globals).
   - To republish: publish `web/index.html` with `engine.js` as a supporting file to that same URL (the mp3s and meta.json already on it stay).
