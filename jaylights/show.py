@@ -6,8 +6,9 @@ Each section has its own look, like a lighting designer would program it:
                   swapping every bar, figure-8 movers), wave (colour wave rolling across the rig),
                   ping_pong (one light bouncing on the beat), center_out (beats ripple from the
                   middle, movers fan open and shut)
-  breakdown       one of BREAKDOWN_LOOKS, changing every 16 bars: breathe (slow colour waves),
-                  twinkle (dim base with sparkles), sunrise (warms up and brightens across it)
+  breakdown       one calm look that follows the music: slow colour waves breathing with the level,
+                  a gentle pulse only if the kick is still in, sparkles on real hi-hats, warming
+                  toward white as a build gets close
   build           chase speeds up (1/4 -> 1/8 -> 1/16 -> 1/32) with the snare roll ("fill" builds
                   light the pars from the outside in instead), colour drains to white, movers aim
                   up, strobes ramp in, then BLACKOUT on the last beat before the drop (pre-analyzed mode)
@@ -20,9 +21,14 @@ Genre flavour changes palettes and how hard it hits.
 
 Audience facing: movers aim UP during builds and snap to aim AT THE CROWD on the drop impact
 (aiming convention, see fixtures.py: negative dtilt = toward the audience, positive = up).
-Blinders (kind "blinder") are used sparingly: full hit on the drop impact, short hits on big snares in
-half_time_heavy / blackout_stabs, downbeat hits in crowd_sweep, otherwise dark. Nothing lights them in a
-build: no warning flash before the drop (Edward asked).
+Blinders (kind "blinder") stay DARK for the whole show: no swell before the drop, no hit on the drop and
+no snare / downbeat hits in any drop style (Edward asked, Dec 2026). The fixture kind, its warm-white colour
+and the blinders flag are kept so they can come back as an opt-in.
+
+Adaptive: the engine follows the music with two smoothed envelopes, `level` (loudness, ~1 beat) and `drive`
+(how steady the kick is, ~2 beats). Groove looks only flash and bounce as hard as the drive allows; with no
+kick they melt into a soft colour wave. Breakdowns have one calm look that breathes with the level, pulses
+gently only if the kick is still in, and sparkles only on real hi-hats.
 """
 
 from __future__ import annotations
@@ -75,8 +81,9 @@ DROP_ROTATION = {
 }
 # calmer sections rotate looks too: every 16 bars (64 beats), starting at a different look each section
 GROOVE_LOOKS = ("pulse", "wave", "ping_pong", "center_out")
-BREAKDOWN_LOOKS = ("breathe", "twinkle", "sunrise")
 LOOK_BEATS = 64
+LEVEL_BEATS = 1.0   # time constant (beats) of the smoothed loudness envelope
+DRIVE_BEATS = 2.0   # ...and of the kick drive (how steady the kick is): a kick that stops fades out over ~2 beats
 
 
 def look_at(looks, section_index: int, section_beats: float) -> str:
@@ -112,6 +119,9 @@ class ShowEngine:
         self._style = "pump"
         self._hz_cap = 10.0
         self._strobes_on = True
+        self._level = 0.0     # smoothed loudness 0..1
+        self._drive = 0.0     # smoothed kick strength 0..1 (1 = steady four-on-the-floor)
+        self._last_beat = None
 
     # ------------------------------------------------------------------
     def _pick_palette(self, kind: str):
@@ -135,6 +145,7 @@ class ShowEngine:
                 self._pick_palette(st.section)
         self._hz_cap = ctl.max_strobe_hz if ctl.strobe_enabled else 2.0   # wash flashing obeys the strobe safety too
         self._strobes_on = ctl.strobe_enabled
+        self._follow(st)
         if st.section == DROP:
             self._style = self.drop_style_at(st.section_beats, ctl.drop_style)
         out = [FixtureState(pan=f.pan_center, tilt=f.tilt_center) for f in self.fixtures]
@@ -144,6 +155,17 @@ class ShowEngine:
         for f, fs in zip(self.fixtures, out):
             look(st, f, fs)
         return self._post(st, ctl, out)
+
+    def _follow(self, st: MusicState):
+        """Update the music-following envelopes. Time runs in beats, so they behave the same at any frame rate
+        and tempo; a seek (beat going back or jumping) just takes one big step."""
+        dt = 0.0 if self._last_beat is None else min(2.0, max(0.0, st.beat - self._last_beat))
+        if self._last_beat is None:
+            self._level, self._drive = st.energy, 0.0
+        self._last_beat = st.beat
+        self._level += (st.energy - self._level) * (1.0 - math.exp(-dt / LEVEL_BEATS))
+        # a kick envelope averages ~0.35 over a beat when the kick is steady (1.0 on the hit, decaying)
+        self._drive += (min(1.0, st.kick * 2.8) - self._drive) * (1.0 - math.exp(-dt / DRIVE_BEATS))
 
     # ------------------------------------------------------------------
     def _move(self, f: Fixture, fs: FixtureState, dpan: float, dtilt: float):
@@ -157,7 +179,23 @@ class ShowEngine:
             getattr(self, "_g_" + look)(st, f, fs)
             if f.kind == STROBE:
                 fs.intensity = 0.35 * st.snare * self.snare_amt if st.energy > 0.6 else 0.0
-            return
+        else:
+            self._g_pulse(st, f, fs)
+        self._adapt(st, f, fs)
+
+    def _adapt(self, st: MusicState, f: Fixture, fs: FixtureState):
+        """Groove looks only hit as hard as the music: blend each par from a soft colour wave (no kick) to the
+        look itself (steady kick), and scale it all by the smoothed loudness. Strobes need the drive too."""
+        d = self._drive
+        if f.kind in (WASH, DIMMER):
+            soft = self._calm(st) * (0.15 + 0.45 * self._level) * (0.7 + 0.3 * wave(f.x * 0.5 - st.beat / 16))
+            fs.intensity = (soft + (fs.intensity - soft) * d) * (0.6 + 0.4 * self._level)
+        elif f.kind == MOVER:
+            fs.intensity *= 0.6 + 0.4 * d
+        elif f.kind == STROBE:
+            fs.intensity *= d
+
+    def _g_pulse(self, st: MusicState, f: Fixture, fs: FixtureState):
         A, B = self.palette[0], self.palette[-1]
         calm = 0.7 if st.section in (INTRO, OUTRO) else 1.0
         swap = st.bar % 2
@@ -220,51 +258,24 @@ class ShowEngine:
             self._move(f, fs, (f.x - 0.5) * 2 * wave(st.beat / 4 - 0.25), 0.1)
 
     def _breakdown(self, st: MusicState, f: Fixture, fs: FixtureState):
-        look = look_at(BREAKDOWN_LOOKS, st.section_index, st.section_beats)
-        if look != "breathe":
-            getattr(self, "_b_" + look)(st, f, fs)
-            return
+        """One calm look that follows the music: colour waves breathing with the smoothed loudness, a gentle pulse
+        only while the kick is still in (some breakdowns keep it), white sparkles only on real hi-hats, and the
+        colours warming toward white over the last third when a build comes next."""
         A, B = self.palette[0], self.palette[-1]
-        breathe = 0.6 + 0.4 * wave(st.beat / 16)
-        level = 0.1 + 0.5 * max(st.mid, st.energy * 0.8)
+        lvl, d = self._level, self._drive
+        breathe = 0.65 + 0.35 * wave(st.beat / 16)
+        lift = max(0.0, st.section_progress - 0.66) * 3 if st.next_section == BUILD else 0.0
         if f.kind in (WASH, DIMMER):
-            fs.set_color(mix(A, B, wave(f.x * 0.8 + st.beat / 32)))
-            fs.intensity = level * breathe
+            base = mix(A, B, wave(f.x * 0.8 + st.beat / 32))
+            spark = st.hat * (_hash01(f.index * 31 + f.group_size, int(st.beat * 2)) < 0.3)
+            fs.set_color(mix(mix(base, WHITE, 0.25 * lift), WHITE, 0.6 * spark))
+            fs.intensity = (0.08 + 0.5 * lvl) * breathe * (1 + 0.3 * lift) + 0.25 * d * st.kick + 0.35 * spark
         elif f.kind == MOVER:
             fs.set_color(mix(B, A, wave(st.beat / 32 + f.index * 0.3)))
-            fs.intensity = 0.35 * breathe
+            fs.intensity = (0.2 + 0.25 * lvl) * breathe
             self._move(f, fs, math.sin(2 * math.pi * (st.beat / 32 + f.index * 0.37)) * 0.6, 0.6)
         else:
             fs.intensity = 0.0
-
-    def _b_twinkle(self, st, f, fs):
-        """dim colour bed with sparkles popping on random half beats; movers drift slowly, aimed up"""
-        A, B = self.palette[0], self.palette[-1]
-        level = 0.1 + 0.5 * max(st.mid, st.energy * 0.8)
-        if f.kind in (WASH, DIMMER):
-            n = int(st.beat * 2)
-            spark = _hash01(f.index * 31 + f.group_size, n) < 0.22
-            fade = 1.0 - (st.beat * 2) % 1.0
-            fs.set_color(mix(A, WHITE, 0.55 * fade) if spark else mix(A, B, wave(f.x * 0.5 + st.beat / 64)))
-            fs.intensity = level * 0.35 + (0.55 * fade if spark else 0.0)
-        elif f.kind == MOVER:
-            fs.set_color(B)
-            fs.intensity = 0.25 + 0.1 * wave(st.beat / 8 + f.index * 0.3)
-            self._move(f, fs, math.sin(2 * math.pi * (st.beat / 64 + f.index * 0.25)) * 0.5, 0.8)
-
-    def _b_sunrise(self, st, f, fs):
-        """starts deep and dark, warms to amber and brightens as the breakdown goes; movers rise and converge"""
-        A = self.palette[0]
-        p = st.section_progress
-        level = 0.1 + 0.5 * max(st.mid, st.energy * 0.8)
-        warm = mix(A, (1.0, 0.55, 0.15), p)
-        if f.kind in (WASH, DIMMER):
-            fs.set_color(warm)
-            fs.intensity = level * (0.45 + 0.55 * p) * (0.8 + 0.2 * wave(st.beat / 8 + f.x))
-        elif f.kind == MOVER:
-            fs.set_color(mix(warm, WHITE, 0.3))
-            fs.intensity = 0.15 + 0.35 * p
-            self._move(f, fs, (f.x - 0.5) * 1.2 * (1 - p), 0.4 + 0.5 * p)
 
     def _build(self, st: MusicState, f: Fixture, fs: FixtureState):
         p = st.section_progress
@@ -352,7 +363,7 @@ class ShowEngine:
             # IMPACT (every style): everything white, full, decaying over the first beat
             hit = 1.0 - 0.5 * sb
             fs.set_color(WHITE)
-            fs.intensity = hit if f.kind not in (STROBE, BLINDER) else 1.0 - sb
+            fs.intensity = 0.0 if f.kind == BLINDER else hit if f.kind != STROBE else 1.0 - sb   # blinders stay dark (Edward asked)
             # every mover snaps to aim straight at the crowd, slightly fanned out
             self._move(f, fs, (f.x - 0.5) * 0.8, -1.0)
             return
@@ -494,8 +505,6 @@ class ShowEngine:
         elif f.kind == STROBE:
             fs.set_color(WHITE)
             fs.intensity = self.strobe_amt if sn > 0.5 else 0.0
-        elif f.kind == BLINDER:
-            fs.intensity = 0.8 * sn if sn > 0.6 and sn > k else 0.0   # only the big snares
 
     def _d_sweep(self, st, f, fs):
         """smooth and slow: movers sweep wide arcs while washes crossfade colour in a travelling wave"""
@@ -528,12 +537,10 @@ class ShowEngine:
             fs.set_color(WHITE)
             fs.intensity = self.strobe_amt * sn ** 2
             fs.strobe_hz = 14.0 if sn > 0.5 else 0.0
-        elif f.kind == BLINDER:
-            fs.intensity = 0.8 * sn if sn > 0.6 else 0.0   # short punchy hit on big snares
 
     def _d_crowd_sweep(self, st, f, fs):
         """movers aimed into the crowd sweeping across it in mirrored pairs (1 bar per cycle), pumping on the
-        kick; blinders flash on every downbeat; strobes on snares"""
+        kick; strobes on snares"""
         A, B = self.palette[0], self.palette[-1]
         bi, k = int(st.beat), st.kick
         if f.kind in (WASH, DIMMER):
@@ -547,8 +554,6 @@ class ShowEngine:
         elif f.kind == STROBE:
             fs.set_color(WHITE)
             fs.intensity = self.strobe_amt * st.snare ** 2 * self.snare_amt
-        elif f.kind == BLINDER:
-            fs.intensity = 0.6 * (1.0 - st.beat_in_bar / 0.15) if st.beat_in_bar < 0.15 else 0.0
 
     def _d_ripple(self, st, f, fs):
         """rings of light spread from the middle out on every beat; movers splash outward with them"""

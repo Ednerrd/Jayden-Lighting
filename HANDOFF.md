@@ -53,11 +53,13 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 - Known live misses: 0:06 breakdown (called groove), build 1 at 2:26, a drop flash at 3:12 that's cut 4 bars later.
 
 ## Lighting looks (show.py / ShowEngine in engine.js)
-- **Grooves** rotate GROOVE_LOOKS (pulse, wave, ping_pong, center_out) and **breakdowns** rotate BREAKDOWN_LOOKS (breathe, twinkle, sunrise), changing every 16 bars and starting at a different look each section (`look_at`). Sparkles use `_hash01`, an integer-only hash, so Python = JS exactly.
-- Builds with an odd `section_index` use "fill" (the pars light from the outside in) instead of the chase. The strobe-rate cap still applies.
-- **Drops:** two new styles, `ripple` (rings from the centre on every beat) and `color_bomb` (a new hue every beat, movers jump every bar). Both are in the rotations and the page's picker.
-- **No blinder swell before the drop** (Edward asked). Blinders still hit on the drop impact. Ask before changing that.
-- `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`, because the two languages' RNGs differ).
+- **Adaptive (Edward: "more adaptive, passive", the looks clashed with breakdowns).** The engine follows the music with two smoothed envelopes, kept in beats so they act the same at any frame rate (`_follow` / `follow`): `level` (loudness, ~1 beat) and `drive` (how steady the kick is, ~2 beats).
+- **Grooves** still rotate GROOVE_LOOKS (pulse, wave, ping_pong, center_out) every 16 bars, but `_adapt` blends each par from a soft colour wave (no kick) to the look (steady kick) and scales it by the level. Strobes and mover brightness need the drive too.
+- **Breakdowns** have ONE calm look, with no timer switching: colour waves breathing with the level, a gentle pulse only while the kick is still in, white sparkles only on real hi-hats (`_hash01` picks which pars, integer-only so Python = JS), and a warm-up toward white over the last third when a build follows.
+- Builds with an odd `section_index` use "fill" (pars light from the outside in) instead of the chase. The strobe-rate cap still applies.
+- **Drops:** `ripple` and `color_bomb` were added to the styles, the rotations and the page picker.
+- **Blinders stay DARK all show** (Edward asked, Dec 2026): no pre-drop swell, no drop-impact hit, no snare / downbeat hits. The fixture kind, colour and flag stay so they can come back as an opt-in. Ask before relighting them.
+- `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`). `test_lights_follow_the_music` checks the adaptive behaviour.
 
 ## Beat-level boundary refinement
 `refine_boundaries` (offline.py / `refineBoundaries` in engine.js) moves NON-drop section starts up to 1 bar either way onto the beat with the sharpest step in mean(energy, sub, high). It needs a step of 0.25+ and at least 2x the bar line's step + 0.15. Drop starts never move. Copy analysis now has `beat_t0`, `beat_energy`, `beat_low` and `beat_high` lines. Breathe It Out boundaries 2:39 / 2:45 / 2:58 (user says ours are ~1 s late) are untested on the real audio; check them with the next paste's beat lines.

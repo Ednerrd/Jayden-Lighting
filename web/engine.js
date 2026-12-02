@@ -1160,7 +1160,8 @@
     dnb: ["fan_blast", "chase", "color_bomb", "strobe_hell", "pump"],
   };
   // calmer sections rotate looks too: every 16 bars (64 beats), starting at a different look each section (show.py)
-  const GROOVE_LOOKS = ["pulse", "wave", "ping_pong", "center_out"], BREAKDOWN_LOOKS = ["breathe", "twinkle", "sunrise"], LOOK_BEATS = 64;
+  const GROOVE_LOOKS = ["pulse", "wave", "ping_pong", "center_out"], LOOK_BEATS = 64;
+  const LEVEL_BEATS = 1, DRIVE_BEATS = 2;   // music-following envelopes: loudness (~1 beat), kick drive (~2 beats), as show.py
   const lookAt = (looks, si, sb) => looks[mod(si + Math.floor(sb / LOOK_BEATS), looks.length)];
   const hash01 = (a, b) => mod(a * 7919 + b * 104729, 1009) / 1009;   // repeatable 0..1, integers only (same as show.py)
   // Audience blinders are warm white whatever the engine says. Mover aiming: move(f, o, dpan, dtilt) -- dtilt > 0 aims UP
@@ -1188,6 +1189,7 @@
       [, this.dropPal, this.calmPal, this.strobeAmt, this.snareAmt] = g;
       let s = seed >>> 0; this.rand = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
       this.secIdx = -1; this.palette = [hsv(0), hsv(240)]; this.smooth = fixtures.map(() => ({ pan: 0.5, tilt: 0.5 })); this.first = true;
+      this.level = 0; this.drive = 0; this.lastBeat = null;
     }
     pick(kind) {
       const name = kind === DROP ? this.dropPal : kind === BREAKDOWN ? this.calmPal : "mixed", list = PALETTES[name];
@@ -1201,12 +1203,21 @@
     render(st, ctl) {
       this.hzCap = ctl.strobeEnabled === false ? 2 : ctl.maxStrobe;   // wash flashing obeys the strobe safety too
       this.strobesOn = ctl.strobeEnabled !== false;
+      this.follow(st);
       if (st.section === DROP) this.style = this.dropStyleAt(st.section_beats, ctl.dropStyle);
       if (st.section_index !== this.secIdx) { this.secIdx = st.section_index; if (st.section !== BUILD) this.pick(st.section); }
       const out = this.fx.map(f => ({ i: 0, c: [1, 1, 1], hz: 0, pan: f.pan_center, tilt: f.tilt_center }));
       const look = st.section === DROP ? this.drop : st.section === BUILD ? this.build : st.section === BREAKDOWN ? this.breakdown : this.groove;
       this.fx.forEach((f, i) => look.call(this, st, f, out[i]));
       return this.post(st, ctl, out);
+    }
+    // music-following envelopes, in beats so they act the same at any frame rate / tempo (show.py _follow)
+    follow(st) {
+      const dt = this.lastBeat === null ? 0 : Math.min(2, Math.max(0, st.beat - this.lastBeat));
+      if (this.lastBeat === null) { this.level = st.energy; this.drive = 0; }
+      this.lastBeat = st.beat;
+      this.level += (st.energy - this.level) * (1 - Math.exp(-dt / LEVEL_BEATS));
+      this.drive += (Math.min(1, st.kick * 2.8) - this.drive) * (1 - Math.exp(-dt / DRIVE_BEATS));
     }
     move(f, o, dp, dt) { o.pan = f.pan_center + dp * f.pan_span; o.tilt = f.tilt_center + dt * f.tilt_span * f.tilt_up; }
     calmK(st) { return st.section === INTRO || st.section === OUTRO ? 0.7 : 1; }
@@ -1215,8 +1226,19 @@
       if (look !== "pulse") {
         this["g_" + look](st, f, o);
         if (f.kind === "strobe") o.i = st.energy > 0.6 ? 0.35 * st.snare * this.snareAmt : 0;
-        return;
-      }
+      } else this.g_pulse(st, f, o);
+      this.adapt(st, f, o);
+    }
+    // groove looks only hit as hard as the music: soft colour wave (no kick) -> the look (steady kick), scaled by loudness
+    adapt(st, f, o) {
+      const d = this.drive;
+      if (f.kind === "wash") {
+        const soft = this.calmK(st) * (0.15 + 0.45 * this.level) * (0.7 + 0.3 * wave(f.x * 0.5 - st.beat / 16));
+        o.i = (soft + (o.i - soft) * d) * (0.6 + 0.4 * this.level);
+      } else if (f.kind === "mover") o.i *= 0.6 + 0.4 * d;
+      else if (f.kind === "strobe") o.i *= d;
+    }
+    g_pulse(st, f, o) {
       const A = this.palette[0], B = this.palette[this.palette.length - 1], calm = st.section === INTRO || st.section === OUTRO ? 0.7 : 1, swap = mod(st.bar, 2);
       if (f.kind === "wash") { o.c = (f.index + swap) % 2 === 0 ? A : B; o.i = calm * (0.2 + 0.6 * st.kick + 0.2 * st.energy); }
       else if (f.kind === "mover") {
@@ -1249,28 +1271,16 @@
         o.c = (mod(st.bar, 2) === 0) === lit ? A : B; o.i = c * (lit ? 0.75 + 0.25 * st.kick : 0.1 + 0.25 * st.kick);
       } else if (f.kind === "mover") { o.c = f.index % 2 ? A : B; o.i = c * (0.5 + 0.3 * st.kick); this.move(f, o, (f.x - 0.5) * 2 * wave(st.beat / 4 - 0.25), 0.1); }
     }
+    // one calm look that follows the music: colour waves breathing with the loudness, a gentle pulse only while the kick is in,
+    // white sparkles only on real hi-hats, warming toward white over the last third when a build comes next (show.py _breakdown)
     breakdown(st, f, o) {
-      const look = lookAt(BREAKDOWN_LOOKS, st.section_index, st.section_beats);
-      if (look !== "breathe") { this["b_" + look](st, f, o); return; }
-      const A = this.palette[0], B = this.palette[this.palette.length - 1], breathe = 0.6 + 0.4 * wave(st.beat / 16), level = 0.1 + 0.5 * Math.max(st.mid, st.energy * 0.8);
-      if (f.kind === "wash") { o.c = mix(A, B, wave(f.x * 0.8 + st.beat / 32)); o.i = level * breathe; }
-      else if (f.kind === "mover") { o.c = mix(B, A, wave(st.beat / 32 + f.index * 0.3)); o.i = 0.35 * breathe; this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 32 + f.index * 0.37)) * 0.6, 0.6); }
-      else o.i = 0;
-    }
-    // dim colour bed with sparkles popping on random half beats; movers drift slowly, aimed up
-    b_twinkle(st, f, o) {
-      const A = this.palette[0], B = this.palette[this.palette.length - 1], level = 0.1 + 0.5 * Math.max(st.mid, st.energy * 0.8);
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], lvl = this.level, d = this.drive, breathe = 0.65 + 0.35 * wave(st.beat / 16);
+      const lift = st.next_section === BUILD ? Math.max(0, st.section_progress - 0.66) * 3 : 0;
       if (f.kind === "wash") {
-        const spark = hash01(f.index * 31 + f.group_size, Math.floor(st.beat * 2)) < 0.22, fade = 1 - mod(st.beat * 2, 1);
-        o.c = spark ? mix(A, WHITE, 0.55 * fade) : mix(A, B, wave(f.x * 0.5 + st.beat / 64)); o.i = level * 0.35 + (spark ? 0.55 * fade : 0);
-      } else if (f.kind === "mover") { o.c = B; o.i = 0.25 + 0.1 * wave(st.beat / 8 + f.index * 0.3); this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 64 + f.index * 0.25)) * 0.5, 0.8); }
-      else o.i = 0;
-    }
-    // starts deep and dark, warms to amber and brightens as the breakdown goes; movers rise and converge
-    b_sunrise(st, f, o) {
-      const p = st.section_progress, level = 0.1 + 0.5 * Math.max(st.mid, st.energy * 0.8), warm = mix(this.palette[0], [1, 0.55, 0.15], p);
-      if (f.kind === "wash") { o.c = warm; o.i = level * (0.45 + 0.55 * p) * (0.8 + 0.2 * wave(st.beat / 8 + f.x)); }
-      else if (f.kind === "mover") { o.c = mix(warm, WHITE, 0.3); o.i = 0.15 + 0.35 * p; this.move(f, o, (f.x - 0.5) * 1.2 * (1 - p), 0.4 + 0.5 * p); }
+        const base = mix(A, B, wave(f.x * 0.8 + st.beat / 32)), spark = hash01(f.index * 31 + f.group_size, Math.floor(st.beat * 2)) < 0.3 ? st.hat : 0;
+        o.c = mix(mix(base, WHITE, 0.25 * lift), WHITE, 0.6 * spark);
+        o.i = (0.08 + 0.5 * lvl) * breathe * (1 + 0.3 * lift) + 0.25 * d * st.kick + 0.35 * spark;
+      } else if (f.kind === "mover") { o.c = mix(B, A, wave(st.beat / 32 + f.index * 0.3)); o.i = (0.2 + 0.25 * lvl) * breathe; this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 32 + f.index * 0.37)) * 0.6, 0.6); }
       else o.i = 0;
     }
     build(st, f, o) {
@@ -1310,7 +1320,7 @@
     }
     drop(st, f, o) {
       const sb = st.section_beats;
-      if (sb < 1) { o.c = WHITE; o.i = f.kind !== "strobe" && f.kind !== "blinder" ? 1 - 0.5 * sb : 1 - sb; this.move(f, o, (f.x - 0.5) * 0.8, -1); return; }   // IMPACT, every style
+      if (sb < 1) { o.c = WHITE; o.i = f.kind === "blinder" ? 0 : f.kind !== "strobe" ? 1 - 0.5 * sb : 1 - sb; this.move(f, o, (f.x - 0.5) * 0.8, -1); return; }   // IMPACT, every style
       this["d_" + this.style](st, f, o);
     }
     // ---- drop styles (mirror show.py exactly). Each handles every fixture kind so any rig subset looks good.
@@ -1370,7 +1380,6 @@
       if (f.kind === "wash") { o.c = sn > k ? mix(B, WHITE, 0.7) : A; o.i = v; }
       else if (f.kind === "mover") { o.c = sn > k ? WHITE : (f.index % 2 ? B : A); o.i = v; this.move(f, o, (mod(bi + f.index, 2) ? 1 : -1) * 0.9, sn > k ? -0.9 : 0.3); }
       else if (f.kind === "strobe") { o.c = WHITE; o.i = sn > 0.5 ? this.strobeAmt : 0; }
-      else if (f.kind === "blinder") o.i = sn > 0.6 && sn > k ? 0.8 * sn : 0;
     }
     d_sweep(st, f, o) {         // smooth + slow: wide mover arcs, washes crossfade colour in a travelling wave
       const A = this.palette[0], B = this.palette[this.palette.length - 1], k = st.kick;
@@ -1385,14 +1394,12 @@
       if (f.kind === "wash") { o.c = sn > k ? mix(B, WHITE, 0.5 * sn) : A; o.i = Math.max(0.12 + 0.5 * k ** 1.5, sn * this.snareAmt); }
       else if (f.kind === "mover") { o.c = f.index % 2 ? B : A; o.i = 0.4 + 0.6 * Math.max(k, sn); this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 16 + f.index * 0.25)) * 0.7, 0.2 - 1.2 * sn); }
       else if (f.kind === "strobe") { o.c = WHITE; o.i = this.strobeAmt * sn ** 2; o.hz = sn > 0.5 ? 14 : 0; }
-      else if (f.kind === "blinder") o.i = sn > 0.6 ? 0.8 * sn : 0;
     }
-    d_crowd_sweep(st, f, o) {   // movers aimed into the crowd, mirrored sweeps (1 bar/cycle); blinders flash on every downbeat
+    d_crowd_sweep(st, f, o) {   // movers aimed into the crowd, mirrored sweeps (1 bar/cycle); strobes on snares
       const A = this.palette[0], B = this.palette[this.palette.length - 1], bi = Math.floor(st.beat), k = st.kick;
       if (f.kind === "wash") { o.c = mod(bi + f.index, 2) === 0 ? A : B; o.i = Math.max(0.15 + 0.85 * k, st.snare * this.snareAmt * 0.9); }
       else if (f.kind === "mover") { o.c = f.index % 2 ? B : A; o.i = 0.6 + 0.4 * k; this.move(f, o, (f.index % 2 ? -1 : 1) * Math.sin(2 * Math.PI * st.beat / 4) * 0.9, -0.8 - 0.2 * k); }
       else if (f.kind === "strobe") { o.c = WHITE; o.i = this.strobeAmt * st.snare ** 2 * this.snareAmt; }
-      else if (f.kind === "blinder") o.i = st.beat_in_bar < 0.15 ? 0.6 * (1 - st.beat_in_bar / 0.15) : 0;
     }
     d_ripple(st, f, o) {   // rings of light spread from the middle out on every beat; movers splash outward with them
       const A = this.palette[0], B = this.palette[this.palette.length - 1], bi = Math.floor(st.beat), k = st.kick, fr = mod(st.beat, 1);

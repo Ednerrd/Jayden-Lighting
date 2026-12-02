@@ -205,53 +205,34 @@ def test_blinder_profiles_and_effective_colour():
 
 
 @pytest.mark.parametrize("style", DROP_STYLES)
-def test_blinders_valid_and_dark_outside_drops(style):
+def test_blinders_stay_dark_all_show(style):
+    """Edward asked: no blinders at all, not before the drop, not on it, not in any drop style."""
     audio, _ = make_track(bpm=128)
     tl = analyze_audio(audio, SR)
     rig = load_rig(None)
     bi = _blinders(rig.fixtures)
     eng = ShowEngine(rig.fixtures, "house")
     ctl = Controls(drop_style=style)
-    drop_t = next(s["start"] for s in tl.sections if s["kind"] == DROP)
-    calm, pre_drop, impact = [], [], []
     for t in np.arange(0, tl.duration, 0.05):
-        st = tl.state_at(float(t))
-        states = eng.render(st, ctl)
+        states = eng.render(tl.state_at(float(t)), ctl)
         for i in bi:
             s = states[i]
-            assert 0 <= s.intensity <= 1 and s.strobe_hz == 0
+            assert s.intensity == 0 and s.strobe_hz == 0, (t, style)
             assert (s.r, s.g, s.b) == (1.0, 0.85, 0.6)
-            if st.section in ("intro", "groove", "breakdown", "outro"):
-                calm.append(s.intensity)
-            if st.section == BUILD and st.beats_to_next is not None:
-                if st.beats_to_next <= 1:
-                    assert s.intensity == 0, "dark on the final pre-drop beat"
-                else:
-                    pre_drop.append(s.intensity)
-            if drop_t + 0.0 < t < drop_t + 0.06:
-                impact.append(s.intensity)
-    assert calm and np.mean(calm) < 0.1
-    assert pre_drop and max(pre_drop) == 0, "no blinder flash in the build before the drop (Edward asked)"
-    assert impact and min(impact) > 0.85, "full blinder hit on the drop impact"
 
-
-def test_blinders_flag_blackout_and_strobe_independence():
+def test_blinders_dark_on_the_drop_impact_whatever_the_flags():
     audio, _ = make_track(bpm=128)
     tl = analyze_audio(audio, SR)
     rig = load_rig(None)
     bi = _blinders(rig.fixtures)
     drop_t = next(s["start"] for s in tl.sections if s["kind"] == DROP)
     st = tl.state_at(drop_t + 0.05)
-    assert max(ShowEngine(rig.fixtures, "house").render(st, Controls())[i].intensity for i in bi) > 0.85
-    # strobes disabled must NOT disable blinders
-    assert max(ShowEngine(rig.fixtures, "house").render(st, Controls(strobe_enabled=False))[i].intensity for i in bi) > 0.85
-    off = Controls(blinders=False)
-    eng = ShowEngine(rig.fixtures, "house")
-    for t in np.arange(drop_t - 5, drop_t + 6, 0.05):
-        assert all(eng.render(tl.state_at(float(t)), off)[i].intensity == 0 for i in bi)
-    assert all(ShowEngine(rig.fixtures, "house").render(st, Controls(blackout=True))[i].intensity == 0 for i in bi)
-    assert all(abs(ShowEngine(rig.fixtures, "house").render(st, Controls(master=0.5))[i].intensity - 0.5 * ShowEngine(rig.fixtures, "house").render(st, Controls())[i].intensity) < 1e-9 for i in bi)
-
+    for ctl in (Controls(), Controls(strobe_enabled=False), Controls(blinders=False), Controls(blackout=True)):
+        out = ShowEngine(rig.fixtures, "house").render(st, ctl)
+        assert all(out[i].intensity == 0 for i in bi)
+    # the rest of the rig still hits the impact
+    out = ShowEngine(rig.fixtures, "house").render(st, Controls())
+    assert max(fs.intensity for f, fs in zip(rig.fixtures, out) if f.kind == "wash") > 0.85
 
 def test_live_mode_has_no_blinder_swell():
     from jaylights.state import MusicState
@@ -263,7 +244,7 @@ def test_live_mode_has_no_blinder_swell():
         assert all(eng.render(st, Controls())[i].intensity == 0 for i in _blinders(rig.fixtures))
 
 
-def test_crowd_sweep_blinders_hit_downbeats():
+def test_crowd_sweep_aims_movers_at_the_crowd_without_blinders():
     from jaylights.state import MusicState
     rig = load_rig(None)
     eng = ShowEngine(rig.fixtures, "house")
@@ -271,13 +252,11 @@ def test_crowd_sweep_blinders_hit_downbeats():
                                       beat_in_bar=bib, bar=2, kick=kick)
     ctl = Controls(drop_style="crowd_sweep")
     on = eng.render(mk(0.0, 1.0), ctl)
-    off = eng.render(mk(2.0, 0.0), ctl)
     for i in _blinders(rig.fixtures):
-        assert abs(on[i].intensity - 0.6) < 1e-9 and off[i].intensity == 0
+        assert on[i].intensity == 0
     for i, f in enumerate(rig.fixtures):       # movers are aimed at the crowd (dtilt <= -0.8)
         if f.kind == "mover":
             assert (on[i].tilt - f.tilt_center) * f.tilt_up < 0
-
 
 def test_movers_snap_to_the_crowd_on_drop_impact_and_aim_up_in_builds():
     audio, _ = make_track(bpm=128)
@@ -878,7 +857,7 @@ def test_show_python_matches_js_on_every_look(tmp_path):
     import shutil
     import subprocess
 
-    from jaylights.show import BREAKDOWN_LOOKS, GROOVE_LOOKS, LOOK_BEATS
+    from jaylights.show import GROOVE_LOOKS, LOOK_BEATS
     from jaylights.state import MusicState
 
     if not shutil.which("node"):
@@ -888,22 +867,23 @@ def test_show_python_matches_js_on_every_look(tmp_path):
     fx = [dict(kind=f.kind, index=f.index, group_size=f.group_size, x=f.x, pan_center=f.pan_center, tilt_center=f.tilt_center,
                pan_span=f.pan_span, tilt_span=f.tilt_span, tilt_up=f.tilt_up) for f in fixtures]
 
-    def frames(section, si, sb0, n=48, **kw):
+    def frames(section, si, sb0, n=48, quiet=False, **kw):
         out = []
         for k in range(n):
             sb = sb0 + k * 0.37
             beat = 200 + sb
             out.append(MusicState(section=section, section_index=si, section_beats=sb, beat=beat, beat_in_bar=beat % 4,
-                                  bar=int(beat // 4), bpm=128.0, kick=max(0.0, 1 - (beat % 1) * 3), snare=0.8 if k % 7 == 3 else 0.0,
-                                  hat=0.4, low=0.7, mid=0.5, high=0.6, energy=0.75, section_progress=k / 50, **kw))
+                                  bar=int(beat // 4), bpm=128.0, kick=0.0 if quiet else max(0.0, 1 - (beat % 1) * 3), snare=0.8 if k % 7 == 3 else 0.0,
+                                  hat=0.9 if k % 5 == 0 else 0.1, low=0.7, mid=0.5, high=0.6, energy=0.75, section_progress=k / 50, **kw))
         return out
 
     cases = []
     for si in range(len(GROOVE_LOOKS)):
         cases.append(("auto", frames("groove", si, 0.0)))
         cases.append(("auto", frames("intro", si, LOOK_BEATS)))
-    for si in range(len(BREAKDOWN_LOOKS)):
-        cases.append(("auto", frames("breakdown", si, 0.0)))
+        cases.append(("auto", frames("groove", si, 0.0, quiet=True)))
+    cases.append(("auto", frames("breakdown", 1, 0.0, next_section="build", beats_to_next=20.0)))
+    cases.append(("auto", frames("breakdown", 2, 0.0)))
     cases.append(("auto", frames("build", 5, 0.0, build_stage=1, next_section=DROP, beats_to_next=30.0)))
     for style in DROP_STYLES:
         cases.append((style, frames("drop", 2, 4.0)))
@@ -926,12 +906,12 @@ def test_show_python_matches_js_on_every_look(tmp_path):
 
 def test_new_looks_light_up_and_vary():
     """Each new look actually puts light on the pars and isn't a static wash."""
-    from jaylights.show import BREAKDOWN_LOOKS, GROOVE_LOOKS
+    from jaylights.show import GROOVE_LOOKS
     from jaylights.state import MusicState
 
     fixtures = load_rig(None).fixtures
     pars = [i for i, f in enumerate(fixtures) if f.kind == "wash"]
-    looks = [("groove", si, "auto") for si in range(len(GROOVE_LOOKS))] + [("breakdown", si, "auto") for si in range(len(BREAKDOWN_LOOKS))]
+    looks = [("groove", si, "auto") for si in range(len(GROOVE_LOOKS))] + [("breakdown", 1, "auto")]
     looks += [("drop", 1, s) for s in ("ripple", "color_bomb")]
     for section, si, style in looks:
         eng = ShowEngine(fixtures, "house")
@@ -939,8 +919,33 @@ def test_new_looks_light_up_and_vary():
         for k in range(64):
             beat = 40 + k * 0.25
             st = MusicState(section=section, section_index=si, section_beats=4 + k * 0.25, beat=beat, beat_in_bar=beat % 4, bar=int(beat // 4),
-                            kick=max(0.0, 1 - (beat % 1) * 3), energy=0.7, mid=0.5, section_progress=k / 64)
+                            kick=max(0.0, 1 - (beat % 1) * 3), hat=0.8 if k % 3 == 0 else 0.0, energy=0.7, mid=0.5, section_progress=k / 64)
             out = eng.render(st, Controls(drop_style=style))
             seen.append([(round(out[i].intensity, 3), round(out[i].r, 2), round(out[i].g, 2), round(out[i].b, 2)) for i in pars])
         assert max(v[0] for fr in seen for v in fr) > 0.25, (section, si, style)
         assert len({tuple(fr) for fr in seen}) > 4, (section, si, style)
+
+
+def test_lights_follow_the_music():
+    """Adaptive: with no kick a groove look melts into a soft wave (no hard flashing), and a quiet breakdown is
+    dimmer than a loud one. Breakdown sparkles only come with hi-hats."""
+    from jaylights.state import MusicState
+
+    fixtures = load_rig(None).fixtures
+    pars = [i for i, f in enumerate(fixtures) if f.kind == "wash"]
+
+    def run(section, kick_on, energy, hat=0.0, si=2):
+        eng = ShowEngine(fixtures, "house")
+        frames = []
+        for k in range(400):
+            beat = k * 0.05
+            st = MusicState(section=section, section_index=si, section_beats=beat, beat=beat, beat_in_bar=beat % 4, bar=int(beat // 4),
+                            kick=max(0.0, 1 - (beat % 1) * 3) if kick_on else 0.0, hat=hat, energy=energy, mid=0.4)
+            frames.append([eng.render(st, Controls())[i].intensity for i in pars])
+        return np.array(frames[200:])   # after the envelopes settle
+
+    hard, soft = run("groove", True, 0.8), run("groove", False, 0.8)
+    swing = lambda a: np.abs(np.diff(a, axis=0)).max()
+    assert swing(soft) < 0.1 < swing(hard), (swing(soft), swing(hard))
+    assert run("breakdown", False, 0.2).mean() < run("breakdown", False, 0.8).mean() - 0.1
+    assert run("breakdown", False, 0.5, hat=0.9).max() > run("breakdown", False, 0.5).max() + 0.2
