@@ -9,7 +9,7 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 - **Browser test page:** https://claude.ai/artifact/TuE4DvjziUAr8DNTuH1uyE
   - It is published from the files in `web/` plus the demo assets built by `python web/build_demo.py <dir>`.
   - It has three demo tracks (clean house 126, plus realistic dubstep 140 and trap 140), and you can drop in your own track, which is analyzed in the browser.
-  - It has pre-analyzed and live modes, a drop-style picker, a crowd or side view, and a **Copy analysis** button.
+  - It has pre-analyzed and live modes, a drop-style picker, a front or side view (audience silhouettes removed), and a **Copy analysis** button.
 - **Hardware:** Edward hasn't given fixture models or a USB-DMX dongle model yet. Ask for them.
 
 ## Layout
@@ -23,7 +23,7 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 | `jaylights/show.py` | Show engine: looks per section, 10 drop styles, blinders, crowd aiming |
 | `jaylights/fixtures.py`, `rig.py`, `dmx.py` | Profiles, rig.toml, Enttec Pro / Open DMX / Art-Net |
 | `web/engine.js` | **JS port of all of the above.** It must stay identical to the Python; `tools/eval_analysis.py` checks this. |
-| `web/index.html` | Test page (crowd 3D view, side view, lanes, Copy analysis) |
+| `web/index.html` | Test page (front 3D view, side view, lanes, Copy analysis) |
 | `tools/stress_synth.py`, `tools/eval_analysis.py` | 24-track realistic synthetic suite and harness. Run `python tools/eval_analysis.py --ranges auto --jobs 4` (about 4 minutes; `--no-live` is faster). |
 | `tests/` | pytest suite (73 tests) plus `tests/real_tracks/`, which holds real songs pasted from Copy analysis |
 
@@ -38,7 +38,7 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 - **Live:** tempo 100%, beat F 0.91, downbeat 0.55, drop recall 71%, 0.42 false drops per track, build recall 84%.
 
 ## Open items / next ideas
-1. Drops land about 1 s after where Edward hears them on "Not Even Love" (1:16 vs 1:15). Check the beat-grid and downbeat offset on real tracks.
+1. Drops land about 1 s after where Edward heard them on "Not Even Love" (75.96 s vs "1:15", 149.80 s vs "2:29"). **Probably not a real bug:** the page clock floors to whole seconds, so 75.96 s *shows* as 1:15. The bar before each drop has `low` = 0.30, about half the build level, which fits a 2-beat pause before a drop that lands on the grid downbeat. The other possibility is the downbeat being 2 beats off (half a bar = 0.92 s), and whole-second timestamps can't tell the two apart. **To settle it:** the page now has a **Mark** button (or the M key). Edward taps it on the drop, and Copy analysis prints `marks:` with 0.01 s times plus the offset to the nearest detected section. Reaction taps run about 0.2 s late, so ±0.3 s means the grid is fine, and about −0.9 s means the downbeat is off by 2 beats. Section times in the report now also have 0.01 s precision.
 2. Live downbeat is only 0.55. Live builds produce about 1.6 false builds per track.
 3. Keep collecting real tracks: Edward pastes Copy analysis, you add it to `tests/real_tracks/` with the timestamps Edward heard, then fix and add a test.
 4. Get Edward's actual fixtures and dongle, write exact profiles, then run `test-rig`.
