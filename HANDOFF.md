@@ -41,6 +41,7 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 - **Vocal cut inside a drop:** a 1-2 bar hole between two alike drop halves stays drop, unless the half before it was still climbing (that was a kick build and the hole is the pre-drop silence).
 - **Kick slams back after the sub cut = the drop**, even if the sub swells in for that first bar (Love Sosa 1:01).
 - **Phrase grid snap:** when every drop starts on the same bar mod 4, any other boundary 1 bar off that grid snaps onto it (`_phrase_grid`, `_snap_to_grid`). All of Edward's timestamps sit on that grid.
+- **Breakdown with the kick still in, straight off a drop:** a full 8+ bar piece right after a drop (a gap of 2 bars or less) that is POST_DROP_QUIETER (0.12) quieter than the first groove (power = energy + low/2 + high/2) and POST_DROP_DARKER (0.04) darker (tension) is a breakdown. This came from "Call On Me" (Seven Lions feat. Vancouver Sleep Clinic, 138 BPM): intro 0:00, breakdown 0:14, groove 0:40, build ~1:54, drop 2:00 to 2:50, **breakdown 2:50 to 3:18** (power 1.33 vs the groove's 1.54), groove 3:18 to 3:38, build 3:38, drop 3:45, outro. Edward said everything else on it was perfect. Live wasn't reviewed on it yet.
 - Real tracks are checked Python against JS by `tools/real_tracks_js.js` (in a test).
 
 ## Breathe It Out Slowly (Seven Lions & Fiora), what it taught
@@ -50,6 +51,13 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 - A first section longer than 20 bars with the kick running (starting by bar 2-8) = short intro + breakdown (0:06 to 0:56).
 - Live: after a 4-8 bar dip, groove loudness = groove (no drop at 2:01); "false start" drop cut back to build on its 4th bar (3:12 → 3:18); a build inside a long drop (relax, then climb); no builds in silence. Live tempo: 2:3 / 3:4 ratio jumps now need a DROP with the sub full (the user's phone showed 150 → 100 slips); not reproducible without the audio.
 - Known live misses: 0:06 breakdown (called groove), build 1 at 2:26, a drop flash at 3:12 that's cut 4 bars later.
+
+## Lighting looks (show.py / ShowEngine in engine.js)
+- **Grooves** rotate GROOVE_LOOKS (pulse, wave, ping_pong, center_out) and **breakdowns** rotate BREAKDOWN_LOOKS (breathe, twinkle, sunrise), changing every 16 bars and starting at a different look each section (`look_at`). Sparkles use `_hash01`, an integer-only hash, so Python = JS exactly.
+- Builds with an odd `section_index` use "fill" (the pars light from the outside in) instead of the chase. The strobe-rate cap still applies.
+- **Drops:** two new styles, `ripple` (rings from the centre on every beat) and `color_bomb` (a new hue every beat, movers jump every bar). Both are in the rotations and the page's picker.
+- **No blinder swell before the drop** (Edward asked). Blinders still hit on the drop impact. Ask before changing that.
+- `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`, because the two languages' RNGs differ).
 
 ## Beat-level boundary refinement
 `refine_boundaries` (offline.py / `refineBoundaries` in engine.js) moves NON-drop section starts up to 1 bar either way onto the beat with the sharpest step in mean(energy, sub, high). It needs a step of 0.25+ and at least 2x the bar line's step + 0.15. Drop starts never move. Copy analysis now has `beat_t0`, `beat_energy`, `beat_low` and `beat_high` lines. Breathe It Out boundaries 2:39 / 2:45 / 2:58 (user says ours are ~1 s late) are untested on the real audio; check them with the next paste's beat lines.

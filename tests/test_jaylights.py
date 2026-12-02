@@ -213,7 +213,7 @@ def test_blinders_valid_and_dark_outside_drops(style):
     eng = ShowEngine(rig.fixtures, "house")
     ctl = Controls(drop_style=style)
     drop_t = next(s["start"] for s in tl.sections if s["kind"] == DROP)
-    calm, swell, impact = [], [], []
+    calm, pre_drop, impact = [], [], []
     for t in np.arange(0, tl.duration, 0.05):
         st = tl.state_at(float(t))
         states = eng.render(st, ctl)
@@ -226,14 +226,12 @@ def test_blinders_valid_and_dark_outside_drops(style):
             if st.section == BUILD and st.beats_to_next is not None:
                 if st.beats_to_next <= 1:
                     assert s.intensity == 0, "dark on the final pre-drop beat"
-                elif st.beats_to_next <= 4:
-                    swell.append(s.intensity)
                 else:
-                    assert s.intensity == 0
+                    pre_drop.append(s.intensity)
             if drop_t + 0.0 < t < drop_t + 0.06:
                 impact.append(s.intensity)
     assert calm and np.mean(calm) < 0.1
-    assert swell and 0 < max(swell) <= 0.5
+    assert pre_drop and max(pre_drop) == 0, "no blinder flash in the build before the drop (Edward asked)"
     assert impact and min(impact) > 0.85, "full blinder hit on the drop impact"
 
 
@@ -421,6 +419,31 @@ def test_real_breathe_it_out():
     drops, builds = starts("drop"), starts("build")
     assert len(drops) == 1 and abs(drops[0] - 199) < bar, drops
     assert len(builds) == 2 and abs(builds[0] - 146) < 2 * bar and abs(builds[1] - 179) < 2 * bar, builds
+
+
+def test_real_call_on_me():
+    """Melodic dubstep (Seven Lions feat. Vancouver Sleep Clinic, 138 BPM). After drop 1 the kick and most of
+    the sub stay in, but it's clearly quieter and darker than the groove: that's the breakdown (2:50 to 3:18),
+    then a groove at the first groove's level (3:18 to 3:38), the build and drop 2."""
+    from jaylights.analysis.sections import label_sections
+
+    t0, bar = 0.87, 1.742
+    secs = label_sections(_load_bars("call_on_me.txt"))
+
+    def kind_at(t):
+        return next(s.kind for s in secs if t0 + s.start_bar * bar <= t < t0 + s.end_bar * bar)
+
+    # user: intro 0:00, breakdown 0:14, groove 0:40, (build) drop 2:00, breakdown 2:50, groove 3:18,
+    # (build 3:38) drop 3:45, outro at the end
+    for t, want in [(5, "intro"), (25, "breakdown"), (45, "groove"), (100, "groove"), (125, "drop"), (165, "drop"),
+                    (175, "breakdown"), (190, "breakdown"), (200, "groove"), (215, "groove"), (220, "build"),
+                    (230, "drop"), (270, "drop"), (285, "outro")]:
+        assert kind_at(t) == want, (t, want, secs)
+    starts = lambda k: [t0 + s.start_bar * bar for s in secs if s.kind == k]
+    drops = starts("drop")
+    assert len(drops) == 2 and abs(drops[0] - 120.5) < bar and abs(drops[1] - 225.4) < bar, drops
+    brk = [s for s in secs if s.kind == "breakdown"][-1]
+    assert abs(t0 + brk.start_bar * bar - 170) < bar and abs(t0 + brk.end_bar * bar - 198) < bar, brk
 
 
 def test_fakeout_needs_a_short_drop_and_a_brighter_one():
@@ -846,3 +869,78 @@ def test_mid_bar_refinement_python_matches_js(tmp_path):
     for p, j in zip(tl.sections, js):
         assert abs(p["start"] - j["start"]) < 0.03, (p, j)
         assert abs(p["end"] - j["end"]) < 0.03, (p, j)
+
+
+def test_show_python_matches_js_on_every_look(tmp_path):
+    """Every groove / breakdown look, the "fill" build and every drop style render the same in show.py and
+    web/engine.js."""
+    import json
+    import shutil
+    import subprocess
+
+    from jaylights.show import BREAKDOWN_LOOKS, GROOVE_LOOKS, LOOK_BEATS
+    from jaylights.state import MusicState
+
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    fixtures = load_rig(None).fixtures
+    root = _os.path.dirname(_os.path.dirname(__file__))
+    fx = [dict(kind=f.kind, index=f.index, group_size=f.group_size, x=f.x, pan_center=f.pan_center, tilt_center=f.tilt_center,
+               pan_span=f.pan_span, tilt_span=f.tilt_span, tilt_up=f.tilt_up) for f in fixtures]
+
+    def frames(section, si, sb0, n=48, **kw):
+        out = []
+        for k in range(n):
+            sb = sb0 + k * 0.37
+            beat = 200 + sb
+            out.append(MusicState(section=section, section_index=si, section_beats=sb, beat=beat, beat_in_bar=beat % 4,
+                                  bar=int(beat // 4), bpm=128.0, kick=max(0.0, 1 - (beat % 1) * 3), snare=0.8 if k % 7 == 3 else 0.0,
+                                  hat=0.4, low=0.7, mid=0.5, high=0.6, energy=0.75, section_progress=k / 50, **kw))
+        return out
+
+    cases = []
+    for si in range(len(GROOVE_LOOKS)):
+        cases.append(("auto", frames("groove", si, 0.0)))
+        cases.append(("auto", frames("intro", si, LOOK_BEATS)))
+    for si in range(len(BREAKDOWN_LOOKS)):
+        cases.append(("auto", frames("breakdown", si, 0.0)))
+    cases.append(("auto", frames("build", 5, 0.0, build_stage=1, next_section=DROP, beats_to_next=30.0)))
+    for style in DROP_STYLES:
+        cases.append((style, frames("drop", 2, 4.0)))
+    for style, states in cases:
+        for ctl in (Controls(drop_style=style), Controls(drop_style=style, strobe_enabled=False, blinders=False)):
+            pal = [[1.0, 0.0, 0.5], [0.0, 0.6, 1.0]]
+            d = {"fixtures": fx, "genre": "dubstep", "states": [st.to_dict() for st in states], "palette": pal,
+                 "ctl": {"maxStrobe": ctl.max_strobe_hz, "strobeEnabled": ctl.strobe_enabled, "blinders": ctl.blinders, "dropStyle": style}}
+            path = tmp_path / "show.json"
+            path.write_text(json.dumps(d))
+            js = json.loads(subprocess.run(["node", _os.path.join(root, "tools", "show_js.js"), str(path)],
+                                           capture_output=True, text=True, check=True).stdout)
+            eng = ShowEngine(fixtures, "dubstep")
+            eng._pick_palette = lambda kind, e=eng, p=pal: setattr(e, "palette", [tuple(c) for c in p])
+            for st, jf in zip(states, js):
+                for f, fs, jv in zip(fixtures, eng.render(st, ctl), jf):
+                    py = [fs.intensity, fs.r, fs.g, fs.b, fs.strobe_hz, fs.pan, fs.tilt]
+                    assert py == pytest.approx(jv, abs=1e-6), (st.section, st.section_index, style, f.name, py, jv)
+
+
+def test_new_looks_light_up_and_vary():
+    """Each new look actually puts light on the pars and isn't a static wash."""
+    from jaylights.show import BREAKDOWN_LOOKS, GROOVE_LOOKS
+    from jaylights.state import MusicState
+
+    fixtures = load_rig(None).fixtures
+    pars = [i for i, f in enumerate(fixtures) if f.kind == "wash"]
+    looks = [("groove", si, "auto") for si in range(len(GROOVE_LOOKS))] + [("breakdown", si, "auto") for si in range(len(BREAKDOWN_LOOKS))]
+    looks += [("drop", 1, s) for s in ("ripple", "color_bomb")]
+    for section, si, style in looks:
+        eng = ShowEngine(fixtures, "house")
+        seen = []
+        for k in range(64):
+            beat = 40 + k * 0.25
+            st = MusicState(section=section, section_index=si, section_beats=4 + k * 0.25, beat=beat, beat_in_bar=beat % 4, bar=int(beat // 4),
+                            kick=max(0.0, 1 - (beat % 1) * 3), energy=0.7, mid=0.5, section_progress=k / 64)
+            out = eng.render(st, Controls(drop_style=style))
+            seen.append([(round(out[i].intensity, 3), round(out[i].r, 2), round(out[i].g, 2), round(out[i].b, 2)) for i in pars])
+        assert max(v[0] for fr in seen for v in fr) > 0.25, (section, si, style)
+        assert len({tuple(fr) for fr in seen}) > 4, (section, si, style)

@@ -320,6 +320,7 @@
   }
   // thresholds learned from Seven Lions, Breathe It Out Slowly (see sections.py)
   const FAKEOUT_MAX = 12, FAKEOUT_GAP = 16, FAKEOUT_BRIGHTER = 0.1, DEEP_DIP = 0.5, TOP_COLLAPSE = 0.2, RISER_SLOPE = 0.03, RISER_RISE = 0.25, LONG_INTRO = 20;
+  const POST_DROP_QUIETER = 0.12, POST_DROP_DARKER = 0.04;  // Call On Me (see sections.py)
   // 2-bar means (a convolve "valid" with [.5,.5])
   const pairMeans = x => { const o = []; for (let i = 0; i + 1 < x.length; i++) o.push((x[i] + x[i + 1]) / 2); return o; };
   // the sub really leaves (2 bars in a row DEEP_DIP under the loudest bars): a breakdown, not a groove dip
@@ -360,7 +361,7 @@
       for (let i = 0; i < cuts.length - 1; i++) pieces.push([cuts[i], cuts[i + 1], f, i > 0]);
     }
     const fp = pieces.filter(p => p[2]).map(p => mean(power, p[0], p[1])), top = fp.length ? Math.max(...fp) : 1;
-    let groovePower = null;  // loudness of the first groove, once we've heard one
+    let groovePower = null, grooveI = null;  // loudness (and piece) of the first groove, once we've heard one
     const kinds = pieces.map(([a, b, f, jumped], i) => {
       if (!f) return BREAKDOWN;
       const afterGap = i > 0 && (!pieces[i - 1][2] || jumped), margin = i === 1 ? 0.08 : 0.2;
@@ -371,9 +372,22 @@
       // whatever comes after one is a drop even when it's no louder than the groove
       const shortDip = i > 0 && !pieces[i - 1][2] && pieces[i - 1][1] - pieces[i - 1][0] <= 8;
       if (isDrop && shortDip && groovePower !== null && pw < (groovePower + top) / 2) isDrop = false;
-      if (!isDrop && groovePower === null) groovePower = pw;
+      if (!isDrop && groovePower === null) { groovePower = pw; grooveI = i; }
       return isDrop ? DROP : GROOVE;
     });
+    // melodic dubstep: straight off a drop (after a 1-2 bar pause), kick and most of the sub still in, but
+    // clearly quieter and darker than the first groove = breakdown (Call On Me 2:50 to 3:18)
+    if (groovePower !== null) {
+      const grooveT = mean(M.tension, pieces[grooveI][0], pieces[grooveI][1]);
+      for (let i = 2; i < pieces.length; i++) {
+        const [a, b, f] = pieces[i];
+        if (kinds[i] !== GROOVE || !f || b - a < 8 || i === grooveI) continue;
+        let j = i - 1;
+        while (j > 0 && !pieces[j][2] && kinds[j] === BREAKDOWN) j--;
+        if (kinds[j] !== DROP || pieces[i][0] - pieces[j][1] > 2) continue;
+        if (mean(power, a, b) < groovePower - POST_DROP_QUIETER && mean(M.tension, a, b) < grooveT - POST_DROP_DARKER) kinds[i] = BREAKDOWN;
+      }
+    }
     // trap: the hook can be as loud as the drop (Love Sosa). The real drops land after a big
     // build (a long stretch with the sub cut). A section that only follows a short dip, isn't
     // louder than those drops and is much busier (hi-hat rolls over the hook) is the hook = groove.
@@ -1134,17 +1148,21 @@
   };
   // Drop styles: first beat of every drop is the white impact in all of them. "auto" rotates a genre
   // subset every 8 bars (32 beats); ctl.dropStyle locks one.
-  const DROP_STYLES = ["pump", "chase", "split", "strobe_hell", "fan_blast", "rainbow_chase", "blackout_stabs", "sweep", "half_time_heavy", "crowd_sweep"];
+  const DROP_STYLES = ["pump", "chase", "split", "strobe_hell", "fan_blast", "rainbow_chase", "blackout_stabs", "sweep", "half_time_heavy", "crowd_sweep", "ripple", "color_bomb"];
   const DROP_ROTATION = {
-    auto: ["pump", "chase", "split", "fan_blast", "crowd_sweep", "rainbow_chase", "sweep"],
-    house: ["pump", "crowd_sweep", "rainbow_chase", "sweep", "chase"],
-    progressive: ["sweep", "crowd_sweep", "rainbow_chase", "pump", "chase"],
-    techno: ["pump", "crowd_sweep", "strobe_hell", "chase", "blackout_stabs"],
-    trance: ["sweep", "crowd_sweep", "rainbow_chase", "pump", "fan_blast"],
-    dubstep: ["half_time_heavy", "strobe_hell", "crowd_sweep", "blackout_stabs", "fan_blast"],
-    trap: ["half_time_heavy", "blackout_stabs", "crowd_sweep", "strobe_hell", "fan_blast"],
-    dnb: ["fan_blast", "chase", "strobe_hell", "pump"],
+    auto: ["pump", "chase", "ripple", "split", "fan_blast", "crowd_sweep", "color_bomb", "rainbow_chase", "sweep"],
+    house: ["pump", "crowd_sweep", "ripple", "rainbow_chase", "sweep", "color_bomb", "chase"],
+    progressive: ["sweep", "crowd_sweep", "ripple", "rainbow_chase", "pump", "chase"],
+    techno: ["pump", "crowd_sweep", "strobe_hell", "ripple", "chase", "blackout_stabs"],
+    trance: ["sweep", "crowd_sweep", "ripple", "rainbow_chase", "pump", "fan_blast"],
+    dubstep: ["half_time_heavy", "strobe_hell", "crowd_sweep", "color_bomb", "blackout_stabs", "fan_blast"],
+    trap: ["half_time_heavy", "blackout_stabs", "crowd_sweep", "color_bomb", "strobe_hell", "fan_blast"],
+    dnb: ["fan_blast", "chase", "color_bomb", "strobe_hell", "pump"],
   };
+  // calmer sections rotate looks too: every 16 bars (64 beats), starting at a different look each section (show.py)
+  const GROOVE_LOOKS = ["pulse", "wave", "ping_pong", "center_out"], BREAKDOWN_LOOKS = ["breathe", "twinkle", "sunrise"], LOOK_BEATS = 64;
+  const lookAt = (looks, si, sb) => looks[mod(si + Math.floor(sb / LOOK_BEATS), looks.length)];
+  const hash01 = (a, b) => mod(a * 7919 + b * 104729, 1009) / 1009;   // repeatable 0..1, integers only (same as show.py)
   // Audience blinders are warm white whatever the engine says. Mover aiming: move(f, o, dpan, dtilt) -- dtilt > 0 aims UP
   // at the ceiling (builds), dtilt < 0 aims at the AUDIENCE (-1 = straight at the crowd); same convention as show.py.
   const BLINDER_COLOR = [1.0, 0.85, 0.6];
@@ -1191,7 +1209,14 @@
       return this.post(st, ctl, out);
     }
     move(f, o, dp, dt) { o.pan = f.pan_center + dp * f.pan_span; o.tilt = f.tilt_center + dt * f.tilt_span * f.tilt_up; }
+    calmK(st) { return st.section === INTRO || st.section === OUTRO ? 0.7 : 1; }
     groove(st, f, o) {
+      const look = lookAt(GROOVE_LOOKS, st.section_index, st.section_beats);
+      if (look !== "pulse") {
+        this["g_" + look](st, f, o);
+        if (f.kind === "strobe") o.i = st.energy > 0.6 ? 0.35 * st.snare * this.snareAmt : 0;
+        return;
+      }
       const A = this.palette[0], B = this.palette[this.palette.length - 1], calm = st.section === INTRO || st.section === OUTRO ? 0.7 : 1, swap = mod(st.bar, 2);
       if (f.kind === "wash") { o.c = (f.index + swap) % 2 === 0 ? A : B; o.i = calm * (0.2 + 0.6 * st.kick + 0.2 * st.energy); }
       else if (f.kind === "mover") {
@@ -1199,21 +1224,67 @@
         this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 16 + ph)) * 0.8, Math.sin(2 * Math.PI * (st.beat / 8 + ph)) * 0.5);
       } else if (f.kind === "strobe") o.i = st.energy > 0.6 ? 0.35 * st.snare * this.snareAmt : 0;
     }
+    // colour wave rolling across the rig, a bright band riding it, kick on top; movers cross slowly
+    g_wave(st, f, o) {
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], c = this.calmK(st);
+      if (f.kind === "wash") { o.c = mix(A, B, wave(f.x * 0.7 - st.beat / 16)); o.i = c * (0.15 + 0.45 * st.kick + 0.4 * wave(f.x - st.beat / 4) ** 2); }
+      else if (f.kind === "mover") {
+        o.c = mix(B, A, wave(st.beat / 16 + f.index * 0.25)); o.i = c * (0.45 + 0.35 * st.kick);
+        this.move(f, o, (f.index % 2 ? 1 : -1) * Math.sin(2 * Math.PI * st.beat / 16) * 0.8, 0.15);
+      }
+    }
+    // one light per group bounces across on the beat, the rest pulse low on the kick; movers swap sides per bar
+    g_ping_pong(st, f, o) {
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], c = this.calmK(st), n = Math.max(1, f.group_size);
+      const step = mod(Math.floor(st.beat), n > 2 ? 2 * n - 2 : n), pos = step < n ? step : 2 * n - 2 - step;
+      if (f.kind === "wash") { const lit = pos === f.index; o.c = lit ? A : B; o.i = c * (lit ? 0.9 : 0.1 + 0.35 * st.kick); }
+      else if (f.kind === "mover") { o.c = f.index % 2 ? B : A; o.i = c * (0.5 + 0.3 * st.kick); this.move(f, o, (mod(st.bar + f.index, 2) ? 1 : -1) * 0.6, 0.25); }
+    }
+    // each beat lights the next ring out from the middle; movers fan open and shut once a bar
+    g_center_out(st, f, o) {
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], c = this.calmK(st), n = Math.max(1, f.group_size);
+      const rings = Math.floor((n + 1) / 2), ring = Math.trunc(Math.abs(f.index - (n - 1) / 2));
+      if (f.kind === "wash") {
+        const lit = ring === mod(Math.floor(st.beat), rings);
+        o.c = (mod(st.bar, 2) === 0) === lit ? A : B; o.i = c * (lit ? 0.75 + 0.25 * st.kick : 0.1 + 0.25 * st.kick);
+      } else if (f.kind === "mover") { o.c = f.index % 2 ? A : B; o.i = c * (0.5 + 0.3 * st.kick); this.move(f, o, (f.x - 0.5) * 2 * wave(st.beat / 4 - 0.25), 0.1); }
+    }
     breakdown(st, f, o) {
+      const look = lookAt(BREAKDOWN_LOOKS, st.section_index, st.section_beats);
+      if (look !== "breathe") { this["b_" + look](st, f, o); return; }
       const A = this.palette[0], B = this.palette[this.palette.length - 1], breathe = 0.6 + 0.4 * wave(st.beat / 16), level = 0.1 + 0.5 * Math.max(st.mid, st.energy * 0.8);
       if (f.kind === "wash") { o.c = mix(A, B, wave(f.x * 0.8 + st.beat / 32)); o.i = level * breathe; }
       else if (f.kind === "mover") { o.c = mix(B, A, wave(st.beat / 32 + f.index * 0.3)); o.i = 0.35 * breathe; this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 32 + f.index * 0.37)) * 0.6, 0.6); }
       else o.i = 0;
     }
+    // dim colour bed with sparkles popping on random half beats; movers drift slowly, aimed up
+    b_twinkle(st, f, o) {
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], level = 0.1 + 0.5 * Math.max(st.mid, st.energy * 0.8);
+      if (f.kind === "wash") {
+        const spark = hash01(f.index * 31 + f.group_size, Math.floor(st.beat * 2)) < 0.22, fade = 1 - mod(st.beat * 2, 1);
+        o.c = spark ? mix(A, WHITE, 0.55 * fade) : mix(A, B, wave(f.x * 0.5 + st.beat / 64)); o.i = level * 0.35 + (spark ? 0.55 * fade : 0);
+      } else if (f.kind === "mover") { o.c = B; o.i = 0.25 + 0.1 * wave(st.beat / 8 + f.index * 0.3); this.move(f, o, Math.sin(2 * Math.PI * (st.beat / 64 + f.index * 0.25)) * 0.5, 0.8); }
+      else o.i = 0;
+    }
+    // starts deep and dark, warms to amber and brightens as the breakdown goes; movers rise and converge
+    b_sunrise(st, f, o) {
+      const p = st.section_progress, level = 0.1 + 0.5 * Math.max(st.mid, st.energy * 0.8), warm = mix(this.palette[0], [1, 0.55, 0.15], p);
+      if (f.kind === "wash") { o.c = warm; o.i = level * (0.45 + 0.55 * p) * (0.8 + 0.2 * wave(st.beat / 8 + f.x)); }
+      else if (f.kind === "mover") { o.c = mix(warm, WHITE, 0.3); o.i = 0.15 + 0.35 * p; this.move(f, o, (f.x - 0.5) * 1.2 * (1 - p), 0.4 + 0.5 * p); }
+      else o.i = 0;
+    }
     build(st, f, o) {
       let p = st.section_progress;
       if (st.next_section === DROP && st.beats_to_next !== null && st.beats_to_next <= 1) { o.i = 0; this.move(f, o, 0, 1); return; }
-      if (st.next_section === DROP && st.beats_to_next !== null && f.kind === "blinder" && st.beats_to_next <= 4) { o.i = 0.5 * (4 - st.beats_to_next) / 3; return; }   // last bar swell
       if (this.stage2(st)) { this.build2(st, f, o); return; }
       if (st.build_stage2_ahead) p = Math.min(p, STAGE1_TOP);   // a stage 2 is still to come: stage 1 tops out short of its look. Other builds keep the full ramp
       let div = p < 0.25 ? 1 : p < 0.5 ? 2 : p < 0.75 ? 4 : 8; div = this.flashDiv(st, div);   // chase flashing always obeys the strobe-rate cap (2 Hz with strobes off)
       const color = mix(this.palette[0], WHITE, Math.pow(p, 1.5)), sub = st.beat * div, gate = 1 - mod(sub, 1);
-      if (f.kind === "wash") {
+      if (f.kind === "wash" && mod(st.section_index, 2) === 1) {
+        // "fill": the pars light from the outside in as the build climbs, all flashing together
+        const n = Math.max(1, f.group_size), edge = Math.min(f.index, n - 1 - f.index), lit = edge < Math.max(1, Math.ceil(p * Math.floor((n + 1) / 2) * 1.15));
+        o.c = color; o.i = Math.max((0.35 + 0.65 * p) * (lit ? gate : 0.08), st.snare * (0.4 + 0.6 * p));
+      } else if (f.kind === "wash") {
         o.c = color;
         if (p < 0.5) { const lit = mod(Math.floor(sub), Math.max(1, f.group_size)); o.i = (0.35 + 0.65 * p) * (lit === f.index ? 1 : 0.15) * (0.4 + 0.6 * gate); }
         else o.i = (0.35 + 0.65 * p) * gate;
@@ -1322,6 +1393,19 @@
       else if (f.kind === "mover") { o.c = f.index % 2 ? B : A; o.i = 0.6 + 0.4 * k; this.move(f, o, (f.index % 2 ? -1 : 1) * Math.sin(2 * Math.PI * st.beat / 4) * 0.9, -0.8 - 0.2 * k); }
       else if (f.kind === "strobe") { o.c = WHITE; o.i = this.strobeAmt * st.snare ** 2 * this.snareAmt; }
       else if (f.kind === "blinder") o.i = st.beat_in_bar < 0.15 ? 0.6 * (1 - st.beat_in_bar / 0.15) : 0;
+    }
+    d_ripple(st, f, o) {   // rings of light spread from the middle out on every beat; movers splash outward with them
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], bi = Math.floor(st.beat), k = st.kick, fr = mod(st.beat, 1);
+      const ring = Math.max(0, 1 - Math.abs(Math.abs(f.x - 0.5) * 2 - fr * 1.3) * 3.5);
+      if (f.kind === "wash") { o.c = mix(bi % 2 === 0 ? A : B, WHITE, 0.4 * ring); o.i = Math.max(0.1, ring * (0.6 + 0.4 * k), st.snare * this.snareAmt * 0.9); }
+      else if (f.kind === "mover") { o.c = bi % 2 === 0 ? B : A; o.i = 0.4 + 0.6 * ring; this.move(f, o, (f.x - 0.5) * 2 * (0.3 + 0.7 * fr), -0.5); }
+      else if (f.kind === "strobe") { o.c = WHITE; o.i = this.strobeAmt * st.snare ** 2 * this.snareAmt; }
+    }
+    d_color_bomb(st, f, o) {   // a brand-new colour on every beat across the whole rig; movers jump to new spots every bar
+      const bi = Math.floor(st.beat), k = st.kick, hue = hash01(bi, 7) * 360;
+      if (f.kind === "wash") { o.c = hsv(hue); o.i = Math.max(0.2 + 0.8 * k, st.snare * this.snareAmt * 0.9); }
+      else if (f.kind === "mover") { o.c = hsv(hue + 180); o.i = 0.5 + 0.5 * k; this.move(f, o, (hash01(st.bar * 4 + f.index, 3) - 0.5) * 1.8, -0.7 + 0.8 * hash01(st.bar * 4 + f.index, 5)); }
+      else if (f.kind === "strobe") { o.c = WHITE; o.i = st.beat_in_bar < 0.15 ? this.strobeAmt : 0; }
     }
     post(st, ctl, out) {
       let a = st.section === BREAKDOWN ? 0.08 : 0.3;

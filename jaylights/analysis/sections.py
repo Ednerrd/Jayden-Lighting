@@ -28,6 +28,8 @@ TOP_COLLAPSE = 0.2      # a dip whose tension falls this far under the groove's 
 RISER_SLOPE = 0.03      # a groove's last 8 bars climb at least this fast (tension + density/2 per bar)...
 RISER_RISE = 0.25       # ...and end this far over their calm level: that's a build into the break
 LONG_INTRO = 20         # an intro with the kick running for more than this many bars is a breakdown
+POST_DROP_QUIETER = 0.12  # a full stretch right after a drop this much quieter than the first groove...
+POST_DROP_DARKER = 0.04   # ...and this much darker (tension) is a breakdown with the kick still in
 
 
 @dataclass
@@ -235,7 +237,7 @@ def _label_sections(m: dict[str, np.ndarray]) -> list[Section]:
     full_power = [power[a:b].mean() for a, b, f, _ in pieces if f]
     top = max(full_power) if full_power else 1.0
     kinds = []
-    groove_power = None  # loudness of the first groove, once we've heard one
+    groove_power, groove_i = None, None  # loudness (and piece) of the first groove, once we've heard one
     for i, (a, b, f, jumped) in enumerate(pieces):
         if not f:
             kinds.append(BREAKDOWN)
@@ -254,8 +256,27 @@ def _label_sections(m: dict[str, np.ndarray]) -> list[Section]:
         if is_drop and short_dip and groove_power is not None and pw < (groove_power + top) / 2:
             is_drop = False
         if not is_drop and groove_power is None:
-            groove_power = pw
+            groove_power, groove_i = pw, i
         kinds.append(DROP if is_drop else GROOVE)
+    # melodic dubstep: what comes straight off a drop (after a 1-2 bar pause) with the kick and most of the
+    # sub still in, but clearly quieter and darker than the first groove, is the breakdown (Seven Lions,
+    # Call On Me 2:50 to 3:18: power 1.33 vs the groove's 1.54, tension 0.33 vs 0.41). A real groove
+    # coming back after a drop sits at the groove's level (Call On Me 3:18: 1.53).
+    if groove_power is not None:
+        ga, gb = pieces[groove_i][0], pieces[groove_i][1]
+        groove_t = m["tension"][ga:gb].mean()
+        for i in range(2, len(pieces)):
+            a, b, f, _ = pieces[i]
+            if kinds[i] != GROOVE or not f or b - a < 8 or i == groove_i:
+                continue
+            j = i - 1
+            while j > 0 and not pieces[j][2] and kinds[j] == BREAKDOWN:
+                j -= 1
+            if kinds[j] != DROP or pieces[i][0] - pieces[j][1] > 2:
+                continue
+            if (power[a:b].mean() < groove_power - POST_DROP_QUIETER
+                    and m["tension"][a:b].mean() < groove_t - POST_DROP_DARKER):
+                kinds[i] = BREAKDOWN
     # trap: the hook can be as loud as the drop (Love Sosa). The real drops are the ones
     # that land after a big build, a long stretch with the sub cut out. A section that only
     # follows a short dip, isn't louder than those drops and is much busier (hi-hat rolls
