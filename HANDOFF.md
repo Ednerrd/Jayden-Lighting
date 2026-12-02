@@ -100,6 +100,13 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
   - unison (whole rig breathes, colours roll, movers circle tighter and faster)
 - `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`). `test_lights_follow_the_music` checks the adaptive behaviour.
 
+## Max rig (Island Creative rental stock)
+`rigs/icm_max.toml` is one Art-Net universe (196 channels):
+- 6× Martin MAC Aura XB in STD 14ch. Shutter ch1: 0–19 = CLOSED, 22 = open, 25–64 = strobe fast..slow → `strobe_off` 22, `strobe_range` [64, 25].
+- 14× Chauvet COLORdash Par-Hex 12 in 8CH (dim, R, G, B, A, W, UV, strobe): 8 on the truss ("front" group), 6 floor uplights.
+
+Aura ch 9–12 (virtual wheel = 0, R, G, B) are inferred: white is ch 13 and CTC is ch 14, per the Martin manual. Confirm them with `test-rig` on the real fixtures. Power is about 3.5 kW, so spread it over 2–3 × 20 A circuits. Haze runs by hand (Radiance, not DMX yet). The ICM catalog is at island-creative.com/rentals; WebFetch DNS-fails here, so use Tavily extract. `test_icm_max_rig_loads_and_runs_a_show` covers the rig.
+
 ## Beat-level boundary refinement
 `refine_boundaries` (offline.py / `refineBoundaries` in engine.js) moves NON-drop section starts up to 1 bar either way onto the beat with the sharpest step in mean(energy, sub, high). It needs a step of 0.25+ and at least 2x the bar line's step + 0.15. Drop starts never move. Copy analysis now has `beat_t0`, `beat_energy`, `beat_low` and `beat_high` lines. Breathe It Out boundaries 2:39 / 2:45 / 2:58 (user says ours are ~1 s late) are untested on the real audio; check them with the next paste's beat lines.
 

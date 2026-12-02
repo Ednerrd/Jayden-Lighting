@@ -1042,3 +1042,22 @@ def test_no_white_flash_or_strobes_around_the_drop():
                     assert fs.intensity == 0, (look, k, f.kind)
                 if fs.intensity > 0.05:
                     assert min(fs.r, fs.g, fs.b) <= BUILD2_WHITE + 1e-6, (look, k, f.name, fs)
+
+
+def test_icm_max_rig_loads_and_runs_a_show():
+    """rigs/icm_max.toml (Island Creative rental stock: 6 MAC Aura XB + 14 COLORdash Par-Hex 12) parses cleanly,
+    fits one universe, keeps the Aura shutter OPEN (0-19 = closed) and runs a whole show."""
+    from jaylights.fixtures import FixtureState
+
+    rig = load_rig(_os.path.join(_os.path.dirname(_os.path.dirname(__file__)), "rigs", "icm_max.toml"))
+    assert not rig.warnings and len(rig.fixtures) == 20
+    assert max(f.address + f.profile.footprint - 1 for f in rig.fixtures) <= 512
+    aura = next(f for f in rig.fixtures if f.profile.name == "mac_aura_xb_std")
+    assert aura.render(FixtureState(intensity=1.0), 0)[0] == 22             # shutter open, dimmer does the work
+    assert 25 <= aura.render(FixtureState(intensity=1.0, strobe_hz=10), 0)[0] <= 64
+    audio, _ = make_track(bpm=128)
+    tl = analyze_audio(audio, SR)
+    eng = ShowEngine(rig.fixtures, "melodic")
+    for t in np.arange(0, tl.duration, 0.1):
+        for s in eng.render(tl.state_at(float(t)), Controls()):
+            assert 0 <= s.intensity <= 1
