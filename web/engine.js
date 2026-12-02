@@ -1138,32 +1138,36 @@
   const PALETTES = {
     hot: [[0, 300], [330, 30], [280, 0], [0, 45], [300, 200]], cool: [[220, 270], [190, 240], [260, 300], [170, 210]],
     acid: [[100, 290], [80, 0], [120, 300], [0, 280]], warm: [[30, 330], [15, 45], [340, 20], [40, 280]],
-    mixed: [[300, 180], [0, 220], [270, 30], [160, 320], [200, 60]],
+    mixed: [[300, 180], [0, 220], [270, 30], [160, 320], [200, 60]], melodic: [[180, 300], [190, 310], [200, 320]],
   };
+  const PAIR_HUES = { melodic: [120, 120] }, DEFAULT_PAIR = [35, 180];   // 2nd colour's distance from the song hue: [groove pair, drop accent] (show.py)
+  const WARM = [1.0, 0.75, 0.45];
   const GENRES = {
     auto: [[90, 190], "mixed", "cool", 1.0, 0.8], house: [[115, 132], "warm", "cool", 0.6, 0.6],
     progressive: [[118, 132], "mixed", "cool", 0.7, 0.6], techno: [[120, 150], "cool", "cool", 0.9, 0.7],
     trance: [[125, 145], "mixed", "cool", 0.9, 0.7], dubstep: [[134, 156], "acid", "cool", 1.0, 1.0],
     trap: [[125, 165], "hot", "cool", 1.0, 1.0], dnb: [[160, 182], "acid", "cool", 1.0, 0.9],
+    melodic: [[128, 156], "melodic", "cool", 0.6, 0.6],
   };
   // Drop styles: first beat of every drop is the white impact in all of them. "auto" rotates a genre
   // subset every 8 bars (32 beats); ctl.dropStyle locks one.
-  const DROP_STYLES = ["pump", "chase", "split", "strobe_hell", "fan_blast", "rainbow_chase", "blackout_stabs", "sweep", "half_time_heavy", "crowd_sweep", "ripple", "color_bomb"];
+  const DROP_STYLES = ["pump", "chase", "split", "strobe_hell", "fan_blast", "rainbow_chase", "blackout_stabs", "sweep", "half_time_heavy", "crowd_sweep", "ripple", "color_bomb", "flyout", "ballyhoo"];
   const DROP_ROTATION = {
-    auto: ["pump", "chase", "ripple", "split", "fan_blast", "crowd_sweep", "color_bomb", "rainbow_chase", "sweep"],
-    house: ["pump", "crowd_sweep", "ripple", "rainbow_chase", "sweep", "color_bomb", "chase"],
-    progressive: ["sweep", "crowd_sweep", "ripple", "rainbow_chase", "pump", "chase"],
+    auto: ["pump", "chase", "ripple", "split", "fan_blast", "crowd_sweep", "ballyhoo", "color_bomb", "rainbow_chase", "sweep", "flyout"],
+    house: ["pump", "crowd_sweep", "ballyhoo", "ripple", "rainbow_chase", "sweep", "color_bomb", "chase"],
+    progressive: ["sweep", "flyout", "crowd_sweep", "ripple", "rainbow_chase", "ballyhoo", "pump", "chase"],
     techno: ["pump", "crowd_sweep", "strobe_hell", "ripple", "chase", "blackout_stabs"],
-    trance: ["sweep", "crowd_sweep", "ripple", "rainbow_chase", "pump", "fan_blast"],
+    trance: ["sweep", "flyout", "crowd_sweep", "ripple", "ballyhoo", "rainbow_chase", "pump", "fan_blast"],
     dubstep: ["half_time_heavy", "strobe_hell", "crowd_sweep", "color_bomb", "blackout_stabs", "fan_blast"],
     trap: ["half_time_heavy", "blackout_stabs", "crowd_sweep", "color_bomb", "strobe_hell", "fan_blast"],
     dnb: ["fan_blast", "chase", "color_bomb", "strobe_hell", "pump"],
+    melodic: ["flyout", "sweep", "crowd_sweep", "ballyhoo", "ripple", "fan_blast", "rainbow_chase", "color_bomb"],
   };
   // calmer sections rotate looks too: every 16 bars (64 beats), starting at a different look each section (show.py)
   const GROOVE_LOOKS = ["pulse", "wave", "ping_pong", "center_out"], LOOK_BEATS = 64;
   // restraint + colour lock (show.py): heaviest drop styles saved for drop 2+, later drops start further into the rotation,
   // groove features half the pars (swapping every 8 bars), the beat before a known drop dips to a soft glow
-  const BIG_STYLES = ["color_bomb", "strobe_hell", "blackout_stabs"], DROP_OFFSET = 3, FEATURE_BEATS = 32, UNFEATURED = 0.45, PRE_DROP_GLOW = 0.06, INTRO_LEVEL = 0.35, DROP1_CAP = 0.85;
+  const BIG_STYLES = ["color_bomb", "strobe_hell", "blackout_stabs"], DROP_OFFSET = 3, FEATURE_BEATS = 32, UNFEATURED = 0.45, PRE_DROP_GLOW = 0, INTRO_LEVEL = 0.35, DROP1_CAP = 0.85;
   const LEVEL_BEATS = 1, DRIVE_BEATS = 2;   // music-following envelopes: loudness (~1 beat), kick drive (~2 beats), as show.py
   const lookAt = (looks, si, sb) => looks[mod(si + Math.floor(sb / LOOK_BEATS), looks.length)];
   const hash01 = (a, b) => mod(a * 7919 + b * 104729, 1009) / 1009;   // repeatable 0..1, integers only (same as show.py)
@@ -1197,8 +1201,8 @@
     // colour lock: every palette in a song is built from the song's one base hue (show.py _pick_palette)
     pick(kind) {
       if (this.songHue === null) { const list = PALETTES[this.dropPal]; this.songHue = list[Math.floor(this.rand() * list.length)][0]; }
-      const h = this.songHue;
-      this.palette = kind === DROP ? [hsv(h), hsv(h + 180)] : kind === BREAKDOWN ? [hsv(h - 20, 0.85, 0.9), hsv(h + 25, 0.85, 0.9)] : [hsv(h), hsv(h + 35)];
+      const h = this.songHue, [pair, accent] = PAIR_HUES[this.dropPal] || DEFAULT_PAIR;
+      this.palette = kind === DROP ? [hsv(h), hsv(h + accent)] : kind === BREAKDOWN ? [hsv(h - 20, 0.85, 0.9), hsv(h + 25, 0.85, 0.9)] : [hsv(h), hsv(h + pair)];
     }
     dropStyleAt(sectionBeats, setting = "auto") {
       if (DROP_STYLES.includes(setting)) return setting;
@@ -1302,7 +1306,7 @@
     }
     build(st, f, o) {
       let p = st.section_progress;
-      if (st.next_section === DROP && st.beats_to_next !== null && st.beats_to_next <= 1) { o.i = f.kind === "wash" ? PRE_DROP_GLOW : 0; this.move(f, o, 0, 1); return; }   // the breath before the drop: a soft glow, never pitch black
+      if (st.next_section === DROP && st.beats_to_next !== null && st.beats_to_next <= 1) { o.i = f.kind === "wash" ? PRE_DROP_GLOW : 0; this.move(f, o, 0, 1); return; }   // the breath before the drop: pitch black (PRE_DROP_GLOW)
       if (this.stage2(st)) { this.build2(st, f, o); return; }
       if (st.build_stage2_ahead) p = Math.min(p, STAGE1_TOP);   // a stage 2 is still to come: stage 1 tops out short of its look. Other builds keep the full ramp
       let div = p < 0.15 ? 0.25 : p < 0.3 ? 0.5 : p < 0.45 ? 1 : p < 0.6 ? 2 : p < 0.8 ? 4 : 8; div = this.flashDiv(st, div);   // 1 step/bar -> 1/32s; chase flashing always obeys the strobe-rate cap (2 Hz with strobes off)
@@ -1431,6 +1435,18 @@
       const cols = [A, B, mix(A, B, 0.5), mix(A, WHITE, 0.5)], c = Math.floor(hash01(bi, 7) * 4);
       if (f.kind === "wash") { o.c = cols[c]; o.i = Math.max(0.2 + 0.8 * k, st.snare * this.snareAmt * 0.9); }
       else if (f.kind === "mover") { o.c = cols[(c + 2) % 4]; o.i = 0.5 + 0.5 * k; this.move(f, o, (hash01(st.bar * 4 + f.index, 3) - 0.5) * 1.8, -0.7 + 0.8 * hash01(st.bar * 4 + f.index, 5)); }
+      else if (f.kind === "strobe") { o.c = WHITE; o.i = st.beat_in_bar < 0.15 ? this.strobeAmt : 0; }
+    }
+    d_flyout(st, f, o) {   // movers snap on aimed down, sweep up + out over 2 beats fading to warm white, reset dark; pars pump a soft bed
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], k = st.kick, ph = mod(st.beat, 2) / 2;
+      if (f.kind === "wash") { o.c = mix(A, B, f.x); o.i = 0.2 + 0.35 * k + 0.4 * (1 - ph) ** 3; }
+      else if (f.kind === "mover") { o.c = mix(mix(A, WHITE, 0.4), WARM, ph); o.i = ph > 0.85 ? 0 : 1 - ph; this.move(f, o, (f.x - 0.5) * 2 * (0.2 + 0.8 * ph), -0.6 + 1.4 * ph); }
+      else if (f.kind === "strobe") { o.c = WHITE; o.i = this.strobeAmt * 0.6 * st.snare ** 2; }
+    }
+    d_ballyhoo(st, f, o) {   // movers trace wide figure-8s (2 bars a lap); pars ride a dimmer wave rolling left to right every beat
+      const A = this.palette[0], B = this.palette[this.palette.length - 1], k = st.kick;
+      if (f.kind === "wash") { o.c = mix(A, B, f.x); o.i = Math.max(0.15 + 0.85 * wave(st.beat - f.x) ** 2 * (0.6 + 0.4 * k), st.snare * this.snareAmt * 0.8); }
+      else if (f.kind === "mover") { o.c = f.index % 2 ? B : A; o.i = 0.6 + 0.4 * k; const t = st.beat / 8 + f.index * 0.125; this.move(f, o, Math.sin(2 * Math.PI * t) * 0.9, 0.2 * Math.sin(4 * Math.PI * t) - 0.2); }
       else if (f.kind === "strobe") { o.c = WHITE; o.i = st.beat_in_bar < 0.15 ? this.strobeAmt : 0; }
     }
     post(st, ctl, out) {

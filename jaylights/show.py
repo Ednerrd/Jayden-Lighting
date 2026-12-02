@@ -11,10 +11,10 @@ Each section has its own look, like a lighting designer would program it:
                   toward white as a build gets close
   build           chase speeds up (1 step per bar -> 1/2 bar -> 1/4 -> 1/8 -> 1/16 -> 1/32) with the snare roll ("fill" builds
                   light the pars from the outside in instead), colour drains to white, movers aim
-                  up, strobes ramp in, then a dip to a soft glow on the last beat before the drop (pre-analyzed mode)
+                  up, strobes ramp in, then BLACKOUT on the last beat before the drop (pre-analyzed mode)
   drop            white impact flash, then one of the DROP_STYLES (pump, chase, split,
                   strobe_hell, fan_blast, rainbow_chase, blackout_stabs, sweep,
-                  half_time_heavy, crowd_sweep, ripple, color_bomb). "auto" rotates a genre-suited
+                  half_time_heavy, crowd_sweep, ripple, color_bomb, flyout, ballyhoo). "auto" rotates a genre-suited
                   subset every 8 bars; Controls.drop_style locks one.
 
 Genre flavour changes palettes and how hard it hits.
@@ -30,7 +30,7 @@ from it (groove: base + a neighbour 35 deg away, breakdown: a softer pair around
 accent), so colours never clash between sections. Grooves only feature about half the pars at full (the featured
 half swaps every 8 bars), breakdowns light about a quarter of the rig (a slow spotlight drifting across it), intro
 rises and outro fades. Builds start slow (one chase step per bar) and accelerate; the beat before a known drop
-dips to a soft ~6% glow, never pitch black. Movers move slowly outside drops and builds. The heaviest drop styles
+goes pitch black (PRE_DROP_GLOW). Movers move slowly outside drops and builds. The heaviest drop styles
 (BIG_STYLES) are saved for the 2nd drop on, and each drop starts its rotation at a different look.
 Second research pass (Gemini, Dec 2026): intro ~30%, builds ramp 10% -> 100%, the first drop is capped at 85% with
 dedicated strobes saved for drop 2+ (auto style only), vocal breakdowns (no kick) nearly freeze the movers, drum
@@ -52,6 +52,7 @@ from .fixtures import BLINDER, BLINDER_COLOR, DIMMER, MOVER, STROBE, WASH, Fixtu
 from .state import BREAKDOWN, BUILD, DROP, INTRO, OUTRO, MusicState
 
 WHITE = (1.0, 1.0, 1.0)
+WARM = (1.0, 0.75, 0.45)   # warm white / CTO, the colour a flyout fades to
 STAGE1_TOP = 0.74   # a build with a stage 2 to come ramps up to here (16th-note chase, ~65% white) until stage 2 jumps past it
 
 # hue sets (degrees). Each palette is a list of colours the looks pick from.
@@ -61,7 +62,12 @@ PALETTES = {
     "acid": [[100, 290], [80, 0], [120, 300], [0, 280]],
     "warm": [[30, 330], [15, 45], [340, 20], [40, 280]],
     "mixed": [[300, 180], [0, 220], [270, 30], [160, 320], [200, 60]],
+    "melodic": [[180, 300], [190, 310], [200, 320]],   # cyan -> magenta (Seven Lions / Illenium / future bass)
 }
+# how far the 2nd colour sits from the song's base hue: (groove pair, drop accent). Melodic bass pairs cyan with
+# magenta (120 deg) in every section; everything else uses a close neighbour (35) and a complementary drop accent.
+PAIR_HUES = {"melodic": (120, 120)}
+DEFAULT_PAIR = (35, 180)
 
 GENRES = {
     #              bpm range        drop palette  calm palette  strobe  snare hits
@@ -73,31 +79,34 @@ GENRES = {
     "dubstep":     ((134, 156),    "acid",       "cool",       1.0,    1.0),
     "trap":        ((125, 165),    "hot",        "cool",       1.0,    1.0),
     "dnb":         ((160, 182),    "acid",       "cool",       1.0,    0.9),
+    "melodic":     ((128, 156),    "melodic",    "cool",       0.6,    0.6),
 }
 
 
 # Drop styles. The first beat of every drop is always the white impact; after that the
 # style takes over. "auto" rotates through a genre-appropriate list every 8 bars (32 beats).
 DROP_STYLES = ("pump", "chase", "split", "strobe_hell", "fan_blast", "rainbow_chase",
-               "blackout_stabs", "sweep", "half_time_heavy", "crowd_sweep", "ripple", "color_bomb")
+               "blackout_stabs", "sweep", "half_time_heavy", "crowd_sweep", "ripple", "color_bomb",
+               "flyout", "ballyhoo")
 DROP_ROTATION = {
-    "auto":        ("pump", "chase", "ripple", "split", "fan_blast", "crowd_sweep", "color_bomb", "rainbow_chase", "sweep"),
-    "house":       ("pump", "crowd_sweep", "ripple", "rainbow_chase", "sweep", "color_bomb", "chase"),
-    "progressive": ("sweep", "crowd_sweep", "ripple", "rainbow_chase", "pump", "chase"),
+    "auto":        ("pump", "chase", "ripple", "split", "fan_blast", "crowd_sweep", "ballyhoo", "color_bomb", "rainbow_chase", "sweep", "flyout"),
+    "house":       ("pump", "crowd_sweep", "ballyhoo", "ripple", "rainbow_chase", "sweep", "color_bomb", "chase"),
+    "progressive": ("sweep", "flyout", "crowd_sweep", "ripple", "rainbow_chase", "ballyhoo", "pump", "chase"),
     "techno":      ("pump", "crowd_sweep", "strobe_hell", "ripple", "chase", "blackout_stabs"),
-    "trance":      ("sweep", "crowd_sweep", "ripple", "rainbow_chase", "pump", "fan_blast"),
+    "trance":      ("sweep", "flyout", "crowd_sweep", "ripple", "ballyhoo", "rainbow_chase", "pump", "fan_blast"),
     "dubstep":     ("half_time_heavy", "strobe_hell", "crowd_sweep", "color_bomb", "blackout_stabs", "fan_blast"),
     "trap":        ("half_time_heavy", "blackout_stabs", "crowd_sweep", "color_bomb", "strobe_hell", "fan_blast"),
     "dnb":         ("fan_blast", "chase", "color_bomb", "strobe_hell", "pump"),
+    "melodic":     ("flyout", "sweep", "crowd_sweep", "ballyhoo", "ripple", "fan_blast", "rainbow_chase", "color_bomb"),
 }
 # calmer sections rotate looks too: every 16 bars (64 beats), starting at a different look each section
 BIG_STYLES = ("color_bomb", "strobe_hell", "blackout_stabs")   # saved for drop 2+ (auto rotation only)
 DROP_OFFSET = 3       # each later drop starts its rotation this many looks further on
 FEATURE_BEATS = 32    # groove: the featured half of the pars swaps every 8 bars
 UNFEATURED = 0.45     # ...and the other half runs at this much
-PRE_DROP_GLOW = 0.06
+PRE_DROP_GLOW = 0.0   # the beat before a known drop: pitch black (Edward picked it over a 6% glow, Dec 2026)
 INTRO_LEVEL = 0.35    # intro sits around 20-30% so the show has headroom (Gemini LD research, Dec 2026)
-DROP1_CAP = 0.85      # the first drop of a song holds back: pars/movers capped, dedicated strobes saved for drop 2+  # the beat before a known drop: pars dip to a soft glow (movers/strobes dark)
+DROP1_CAP = 0.85      # the first drop of a song holds back: pars/movers capped, dedicated strobes saved for drop 2+
 GROOVE_LOOKS = ("pulse", "wave", "ping_pong", "center_out")
 LOOK_BEATS = 64
 LEVEL_BEATS = 1.0   # time constant (beats) of the smoothed loudness envelope
@@ -150,12 +159,13 @@ class ShowEngine:
         if self._song_hue is None:
             self._song_hue = self.rng.choice(PALETTES[self.drop_pal_name])[0]
         h = self._song_hue
+        pair, accent = PAIR_HUES.get(self.drop_pal_name, DEFAULT_PAIR)
         if kind == DROP:
-            self.palette = [hsv(h), hsv(h + 180)]                       # base + complementary accent
+            self.palette = [hsv(h), hsv(h + accent)]                    # base + accent (complementary unless melodic)
         elif kind == BREAKDOWN:
             self.palette = [hsv(h - 20, 0.85, 0.9), hsv(h + 25, 0.85, 0.9)]
         else:
-            self.palette = [hsv(h), hsv(h + 35)]                        # analogous pair
+            self.palette = [hsv(h), hsv(h + pair)]                      # base + its pair
 
     def drop_style_at(self, section_beats: float, setting: str = "auto") -> str:
         if setting in DROP_STYLES:
@@ -329,7 +339,7 @@ class ShowEngine:
         p = st.section_progress
         if st.next_section == DROP and st.beats_to_next is not None:
             if st.beats_to_next <= 1.0:
-                # the breath before the drop: pars dip to a soft glow (never pitch black), everything else dark
+                # the breath before the drop: pitch black (PRE_DROP_GLOW applies to the pars)
                 fs.intensity = PRE_DROP_GLOW if f.kind in (WASH, DIMMER) else 0.0
                 self._move(f, fs, 0.0, 1.0)
                 return
@@ -639,6 +649,40 @@ class ShowEngine:
             fs.set_color(cols[(c + 2) % 4])
             fs.intensity = 0.5 + 0.5 * k
             self._move(f, fs, (_hash01(st.bar * 4 + f.index, 3) - 0.5) * 1.8, -0.7 + 0.8 * _hash01(st.bar * 4 + f.index, 5))
+        elif f.kind == STROBE:
+            fs.set_color(WHITE)
+            fs.intensity = self.strobe_amt if st.beat_in_bar < 0.15 else 0.0
+
+    def _d_flyout(self, st, f, fs):
+        """movers snap on aimed down at the crowd, sweep up and out over 2 beats fading to warm white, reset in the dark;
+        pars hold a soft palette bed that pumps on the kick"""
+        A, B = self.palette[0], self.palette[-1]
+        k = st.kick
+        ph = (st.beat % 2.0) / 2.0
+        if f.kind in (WASH, DIMMER):
+            fs.set_color(mix(A, B, f.x))
+            fs.intensity = 0.2 + 0.35 * k + 0.4 * (1.0 - ph) ** 3
+        elif f.kind == MOVER:
+            fs.set_color(mix(mix(A, WHITE, 0.4), WARM, ph))
+            fs.intensity = 0.0 if ph > 0.85 else 1.0 - ph
+            self._move(f, fs, (f.x - 0.5) * 2 * (0.2 + 0.8 * ph), -0.6 + 1.4 * ph)
+        elif f.kind == STROBE:
+            fs.set_color(WHITE)
+            fs.intensity = self.strobe_amt * 0.6 * st.snare ** 2
+
+    def _d_ballyhoo(self, st, f, fs):
+        """movers trace wide figure-8s across the room (2 bars a lap); pars ride a dimmer wave rolling left to right
+        every beat"""
+        A, B = self.palette[0], self.palette[-1]
+        k = st.kick
+        if f.kind in (WASH, DIMMER):
+            fs.set_color(mix(A, B, f.x))
+            fs.intensity = max(0.15 + 0.85 * wave(st.beat - f.x) ** 2 * (0.6 + 0.4 * k), st.snare * self.snare_amt * 0.8)
+        elif f.kind == MOVER:
+            fs.set_color(B if f.index % 2 else A)
+            fs.intensity = 0.6 + 0.4 * k
+            t = st.beat / 8 + f.index * 0.125
+            self._move(f, fs, math.sin(2 * math.pi * t) * 0.9, 0.2 * math.sin(4 * math.pi * t) - 0.2)
         elif f.kind == STROBE:
             fs.set_color(WHITE)
             fs.intensity = self.strobe_amt if st.beat_in_bar < 0.15 else 0.0

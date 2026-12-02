@@ -75,11 +75,12 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
   - hat sparkles ≤ 0.25
   - outro goes to dark over its last 20%
 
-  Not applied:
-  - Gemini wants a FULL 0% pre-drop blackout; we kept the 6% par glow. It's one constant (`PRE_DROP_GLOW`) if Edward wants pitch black back.
-  - Safety limiter (Edward declined).
-  - Genre palettes: a "melodic bass" genre (cyan 180 + magenta 300) would suit Seven Lions.
-  - New drop looks "flyout" and "ballyhoo".
+  Follow-up (Edward said yes):
+  - **pitch-black** pre-drop beat is back (`PRE_DROP_GLOW` 0)
+  - new genre **melodic** (bpm 128–156, cyan→magenta palettes, `PAIR_HUES` 120° pair/accent instead of 35°/180°; page option "Melodic bass")
+  - new drop styles **flyout** (movers snap on aimed down, sweep up and out over 2 beats fading to warm white, reset dark) and **ballyhoo** (figure-8s, 2 bars a lap; pars ride a dimmer wave left → right each beat), in the auto/house/progressive/trance/melodic rotations and the page picker
+
+  Still not applied: the safety limiter (Edward declined).
 - `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`). `test_lights_follow_the_music` checks the adaptive behaviour.
 
 ## Beat-level boundary refinement

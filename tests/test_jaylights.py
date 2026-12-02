@@ -130,7 +130,7 @@ def test_show_engine_whole_track():
             assert 0 <= s.intensity <= 1 and 0 <= s.pan <= 1 and 0 <= s.tilt <= 1
             assert s.strobe_hz <= ctl.max_strobe_hz
         if drop_t - 0.3 < t < drop_t - 0.05:
-            assert all(s.intensity <= 0.1 for s in states), "dip to a soft glow right before the drop"
+            assert all(s.intensity == 0 for s in states), "blackout right before the drop"
         if drop_t + 0.02 < t < drop_t + 0.1:
             assert max(s.intensity for s in states) > 0.85, "impact on the drop"
     ctl.blackout = True
@@ -158,7 +158,7 @@ def test_every_drop_style_renders_a_whole_track(style, rig_kinds):
             assert 0 <= s.strobe_hz <= ctl.max_strobe_hz
             assert all(0 <= c <= 1 for c in (s.r, s.g, s.b))
         if drop_t - 0.3 < t < drop_t - 0.05:
-            assert all(s.intensity <= 0.1 for s in states), "dip to a soft glow right before the drop"
+            assert all(s.intensity == 0 for s in states), "blackout right before the drop"
         if drop_t + 0.02 < t < drop_t + 0.1:
             assert max(s.intensity for s in states) > (0.7 if rig_kinds == "strobe" else 0.85), "impact on the drop"
         if drop_t + 1.0 < t < drop_end:
@@ -622,11 +622,9 @@ def test_build_stage2_with_strobes_off_has_no_strobe_output_but_still_steps_up()
 def test_build_stage2_fallback_blackout_and_flag_absent():
     ctl = Controls()
     eng = ShowEngine(load_rig(None).fixtures, "trap")
-    # the breath before a KNOWN drop still dips to a soft glow (pars only, never pitch black), stage 2 or not
+    # the breath before a KNOWN drop still goes fully dark, stage 2 or not
     st = _build_state(build_stage=2, beat=100.0, beats_to_next=0.5)
-    out = eng.render(st, ctl)
-    assert all(s.intensity <= 0.1 for s in out)
-    assert all((s.intensity > 0) == (f.kind == "wash") for f, s in zip(eng.fixtures, out))
+    assert all(s.intensity == 0 for s in eng.render(st, ctl))
     # flag absent (build_stage 0) + sub gone = stage 2; sub present = stage 1
     kinds = [f.kind for f in load_rig(None).fixtures]
     def par_mean(**kw):
@@ -916,7 +914,7 @@ def test_new_looks_light_up_and_vary():
     fixtures = load_rig(None).fixtures
     pars = [i for i, f in enumerate(fixtures) if f.kind == "wash"]
     looks = [("groove", si, "auto") for si in range(len(GROOVE_LOOKS))] + [("breakdown", 1, "auto")]
-    looks += [("drop", 1, s) for s in ("ripple", "color_bomb")]
+    looks += [("drop", 1, s) for s in ("ripple", "color_bomb", "flyout", "ballyhoo")]
     for section, si, style in looks:
         eng = ShowEngine(fixtures, "house")
         seen = []
@@ -960,7 +958,7 @@ def test_vibe_rules_color_lock_restraint_and_saved_drops():
     keeps the heaviest styles in reserve, later drops start their rotation somewhere new, outro fades."""
     import colorsys
 
-    from jaylights.show import BIG_STYLES
+    from jaylights.show import BIG_STYLES, DEFAULT_PAIR, PAIR_HUES
     from jaylights.state import MusicState
 
     fixtures = load_rig(None).fixtures
@@ -979,10 +977,11 @@ def test_vibe_rules_color_lock_restraint_and_saved_drops():
             eng.render(st(sec, si), Controls())
             pals[sec] = [hue(c) for c in eng.palette]
         base = pals["groove"][0]
+        pair = PAIR_HUES.get(eng.drop_pal_name, DEFAULT_PAIR)[0]
         assert pals["drop"][0] == pytest.approx(base, abs=0.5)
         for sec in ("intro", "groove", "breakdown"):
             for h in pals[sec]:
-                assert min(abs(h - base), 360 - abs(h - base)) <= 40, (genre, sec, pals)
+                assert min(abs(h - base), 360 - abs(h - base)) <= max(40, pair + 1), (genre, sec, pals)
         # first drop: no heavy styles anywhere in its auto rotation; the second drop starts at a different look
         first = [eng.drop_style_at(sb) for sb in range(0, 32 * 12, 32)]
         assert not set(first) & set(BIG_STYLES), (genre, first)
