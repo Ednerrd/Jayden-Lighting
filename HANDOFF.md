@@ -112,7 +112,7 @@ Ask Edward for tracks that would trip it up, each with Copy analysis + their tim
 Workflow: save to `tests/real_tracks/<name>.txt`, map their times to bars (time = first bar + bar × bar length, both in the paste header), fix, add a `test_real_<name>` test, run the full eval (scores must not drop), check Python = JS, republish the page.
 
 ## Other open items
-1. "Not Even Love" drop lands ~1 s late (1:16 vs 1:15). Chicken Soup and Love Sosa drops are now on the exact bar Edward heard, so this may be a grid offset on that one track.
+1. "Not Even Love" drop lands ~1 s late (75.96 s vs "1:15", 149.80 s vs "2:29"). **Probably not a real bug:** the page clock floors to whole seconds, so 75.96 s *shows* as 1:15, and the bar before each drop has `low` = 0.30 (about half the build), which fits a 2-beat pause before a drop on the grid downbeat. The other possibility is the downbeat being 2 beats off (0.92 s), and whole-second times can't tell them apart. **To settle it:** the page now has a **Mark** button (or the M key). Edward taps it on each drop, and Copy analysis prints a `marks:` line with 0.01 s times and the offset to the nearest pre-analyzed section. Taps run about 0.2 s late, so a gap within ±0.3 s means the grid is fine, and about −0.9 s means the downbeat is 2 beats off. `pre:` and `live:` times are now to 0.01 s as well.
 2. Live downbeat is only 0.55 (part of task 1).
 3. Get Edward's actual fixtures and dongle, write exact profiles, then run `test-rig`.
 4. Ideas: Rekordbox/Serato sync, sACN, pixel bars, haze, user-saved looks.
