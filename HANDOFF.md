@@ -59,6 +59,13 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 - Builds with an odd `section_index` use "fill" (pars light from the outside in) instead of the chase. The strobe-rate cap still applies.
 - **Drops:** `ripple` and `color_bomb` were added to the styles, the rotations and the page picker.
 - **Blinders stay DARK all show** (Edward asked, Dec 2026): no pre-drop swell, no drop-impact hit, no snare / downbeat hits. The fixture kind, colour and flag stay so they can come back as an opt-in. Ask before relighting them.
+- **Vibe rules from LD research (Dec 2026, Edward approved items 1-5 and declined the safety limiter).** Research brief for more research (Gemini): `docs/RESEARCH_BRIEF_LIGHTING.md`.
+  1. Restraint: intro/outro at 0.5, intro rises and outro fades with progress. Pulse/wave grooves feature half the pars (`FEATURE_BEATS` 32, the others at `UNFEATURED` 0.45). Ping-pong and center-out floors are lower. Breakdowns have a drifting spotlight (`wave^3`), so about a quarter of the pars are bright.
+  2. Colour lock: `_pick_palette` builds every section palette from ONE song hue: groove base+35, breakdown base-20/+25 softer, drop base + complementary accent. `rainbow_chase` and `color_bomb` now use the palette (names kept). The song hue resets when `section_index` goes down (new song).
+  3. Builds start at one chase step per bar (div 0.25 → 8). The beat before a known drop dips to `PRE_DROP_GLOW` 0.06 on the pars (movers and strobes dark), not pitch black.
+  4. Movers are slower: ping-pong sweeps instead of snapping every bar; center-out fans every 2 bars.
+  5. Saved tricks: `BIG_STYLES` (color_bomb, strobe_hell, blackout_stabs) are skipped on the 1st drop of a song in auto. Drop n starts its rotation `(n-1)*DROP_OFFSET` further on.
+  `test_vibe_rules_color_lock_restraint_and_saved_drops` covers these.
 - `test_show_python_matches_js_on_every_look` checks every look and style Python against JS, with a pinned palette (`tools/show_js.js` takes an optional `palette`). `test_lights_follow_the_music` checks the adaptive behaviour.
 
 ## Beat-level boundary refinement

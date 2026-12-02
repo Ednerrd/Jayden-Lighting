@@ -130,7 +130,7 @@ def test_show_engine_whole_track():
             assert 0 <= s.intensity <= 1 and 0 <= s.pan <= 1 and 0 <= s.tilt <= 1
             assert s.strobe_hz <= ctl.max_strobe_hz
         if drop_t - 0.3 < t < drop_t - 0.05:
-            assert all(s.intensity == 0 for s in states), "blackout right before the drop"
+            assert all(s.intensity <= 0.1 for s in states), "dip to a soft glow right before the drop"
         if drop_t + 0.02 < t < drop_t + 0.1:
             assert max(s.intensity for s in states) > 0.85, "impact on the drop"
     ctl.blackout = True
@@ -158,7 +158,7 @@ def test_every_drop_style_renders_a_whole_track(style, rig_kinds):
             assert 0 <= s.strobe_hz <= ctl.max_strobe_hz
             assert all(0 <= c <= 1 for c in (s.r, s.g, s.b))
         if drop_t - 0.3 < t < drop_t - 0.05:
-            assert all(s.intensity == 0 for s in states), "blackout right before the drop"
+            assert all(s.intensity <= 0.1 for s in states), "dip to a soft glow right before the drop"
         if drop_t + 0.02 < t < drop_t + 0.1:
             assert max(s.intensity for s in states) > (0.7 if rig_kinds == "strobe" else 0.85), "impact on the drop"
         if drop_t + 1.0 < t < drop_end:
@@ -622,9 +622,11 @@ def test_build_stage2_with_strobes_off_has_no_strobe_output_but_still_steps_up()
 def test_build_stage2_fallback_blackout_and_flag_absent():
     ctl = Controls()
     eng = ShowEngine(load_rig(None).fixtures, "trap")
-    # the breath before a KNOWN drop still goes fully dark, stage 2 or not
+    # the breath before a KNOWN drop still dips to a soft glow (pars only, never pitch black), stage 2 or not
     st = _build_state(build_stage=2, beat=100.0, beats_to_next=0.5)
-    assert all(s.intensity == 0 for s in eng.render(st, ctl))
+    out = eng.render(st, ctl)
+    assert all(s.intensity <= 0.1 for s in out)
+    assert all((s.intensity > 0) == (f.kind == "wash") for f, s in zip(eng.fixtures, out))
     # flag absent (build_stage 0) + sub gone = stage 2; sub present = stage 1
     kinds = [f.kind for f in load_rig(None).fixtures]
     def par_mean(**kw):
@@ -949,3 +951,56 @@ def test_lights_follow_the_music():
     assert swing(soft) < 0.1 < swing(hard), (swing(soft), swing(hard))
     assert run("breakdown", False, 0.2).mean() < run("breakdown", False, 0.8).mean() - 0.1
     assert run("breakdown", False, 0.5, hat=0.9).max() > run("breakdown", False, 0.5).max() + 0.2
+
+
+def test_vibe_rules_color_lock_restraint_and_saved_drops():
+    """LD research rules (Dec 2026): one base hue per song, breakdowns light only part of the rig, the first drop
+    keeps the heaviest styles in reserve, later drops start their rotation somewhere new, outro fades."""
+    import colorsys
+
+    from jaylights.show import BIG_STYLES
+    from jaylights.state import MusicState
+
+    fixtures = load_rig(None).fixtures
+    pars = [i for i, f in enumerate(fixtures) if f.kind == "wash"]
+    hue = lambda c: colorsys.rgb_to_hsv(*c)[0] * 360
+
+    def st(section, si, sb=4.0, **kw):
+        beat = 100 + sb
+        return MusicState(section=section, section_index=si, section_beats=sb, beat=beat, beat_in_bar=beat % 4, bar=int(beat // 4),
+                          energy=0.7, kick=0.5, **kw)
+
+    for genre in GENRES:
+        eng = ShowEngine(fixtures, genre)
+        pals = {}
+        for si, sec in enumerate(("intro", "groove", "breakdown", "build", "drop")):
+            eng.render(st(sec, si), Controls())
+            pals[sec] = [hue(c) for c in eng.palette]
+        base = pals["groove"][0]
+        assert pals["drop"][0] == pytest.approx(base, abs=0.5)
+        for sec in ("intro", "groove", "breakdown"):
+            for h in pals[sec]:
+                assert min(abs(h - base), 360 - abs(h - base)) <= 40, (genre, sec, pals)
+        # first drop: no heavy styles anywhere in its auto rotation; the second drop starts at a different look
+        first = [eng.drop_style_at(sb) for sb in range(0, 32 * 12, 32)]
+        assert not set(first) & set(BIG_STYLES), (genre, first)
+        eng.render(st("groove", 5), Controls())
+        eng.render(st("drop", 6), Controls())
+        if len(DROP_ROTATION[genre]) > 3:
+            assert eng.drop_style_at(0) != first[0], genre
+
+    # breakdown restraint: on average well under half the pars are lit above half of the brightest one
+    eng = ShowEngine(fixtures, "house")
+    lit = []
+    for k in range(200):
+        out = eng.render(st("breakdown", 1, sb=k * 0.25), Controls())
+        v = [out[i].intensity for i in pars]
+        lit.append(sum(x > 0.5 * max(v) for x in v) / len(v))
+    assert np.mean(lit) < 0.45, np.mean(lit)
+
+    # outro fades out across the section
+    eng = ShowEngine(fixtures, "house")
+    lvl = lambda p: np.mean([eng.render(st("outro", 1, sb=k * 0.25, section_progress=p), Controls())[i].intensity
+                             for k in range(16) for i in pars])
+    assert lvl(0.95) < 0.5 * lvl(0.05)
+

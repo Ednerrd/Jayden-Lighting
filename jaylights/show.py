@@ -9,9 +9,9 @@ Each section has its own look, like a lighting designer would program it:
   breakdown       one calm look that follows the music: slow colour waves breathing with the level,
                   a gentle pulse only if the kick is still in, sparkles on real hi-hats, warming
                   toward white as a build gets close
-  build           chase speeds up (1/4 -> 1/8 -> 1/16 -> 1/32) with the snare roll ("fill" builds
+  build           chase speeds up (1 step per bar -> 1/2 bar -> 1/4 -> 1/8 -> 1/16 -> 1/32) with the snare roll ("fill" builds
                   light the pars from the outside in instead), colour drains to white, movers aim
-                  up, strobes ramp in, then BLACKOUT on the last beat before the drop (pre-analyzed mode)
+                  up, strobes ramp in, then a dip to a soft glow on the last beat before the drop (pre-analyzed mode)
   drop            white impact flash, then one of the DROP_STYLES (pump, chase, split,
                   strobe_hell, fan_blast, rainbow_chase, blackout_stabs, sweep,
                   half_time_heavy, crowd_sweep, ripple, color_bomb). "auto" rotates a genre-suited
@@ -24,6 +24,14 @@ Audience facing: movers aim UP during builds and snap to aim AT THE CROWD on the
 Blinders (kind "blinder") stay DARK for the whole show: no swell before the drop, no hit on the drop and
 no snare / downbeat hits in any drop style (Edward asked, Dec 2026). The fixture kind, its warm-white colour
 and the blinders flag are kept so they can come back as an opt-in.
+
+Restraint + colour lock (from LD research, Dec 2026): each song gets ONE base hue; every section's palette is built
+from it (groove: base + a neighbour 35 deg away, breakdown: a softer pair around it, drop: base + its complementary
+accent), so colours never clash between sections. Grooves only feature about half the pars at full (the featured
+half swaps every 8 bars), breakdowns light about a quarter of the rig (a slow spotlight drifting across it), intro
+rises and outro fades. Builds start slow (one chase step per bar) and accelerate; the beat before a known drop
+dips to a soft ~6% glow, never pitch black. Movers move slowly outside drops and builds. The heaviest drop styles
+(BIG_STYLES) are saved for the 2nd drop on, and each drop starts its rotation at a different look.
 
 Adaptive: the engine follows the music with two smoothed envelopes, `level` (loudness, ~1 beat) and `drive`
 (how steady the kick is, ~2 beats). Groove looks only flash and bounce as hard as the drive allows; with no
@@ -80,6 +88,11 @@ DROP_ROTATION = {
     "dnb":         ("fan_blast", "chase", "color_bomb", "strobe_hell", "pump"),
 }
 # calmer sections rotate looks too: every 16 bars (64 beats), starting at a different look each section
+BIG_STYLES = ("color_bomb", "strobe_hell", "blackout_stabs")   # saved for drop 2+ (auto rotation only)
+DROP_OFFSET = 3       # each later drop starts its rotation this many looks further on
+FEATURE_BEATS = 32    # groove: the featured half of the pars swaps every 8 bars
+UNFEATURED = 0.45     # ...and the other half runs at this much
+PRE_DROP_GLOW = 0.06  # the beat before a known drop: pars dip to a soft glow (movers/strobes dark)
 GROOVE_LOOKS = ("pulse", "wave", "ping_pong", "center_out")
 LOOK_BEATS = 64
 LEVEL_BEATS = 1.0   # time constant (beats) of the smoothed loudness envelope
@@ -122,25 +135,41 @@ class ShowEngine:
         self._level = 0.0     # smoothed loudness 0..1
         self._drive = 0.0     # smoothed kick strength 0..1 (1 = steady four-on-the-floor)
         self._last_beat = None
+        self._song_hue = None   # the song's base hue (picked at its first section)
+        self._drop_n = 0        # drops so far in this song
 
     # ------------------------------------------------------------------
     def _pick_palette(self, kind: str):
-        name = self.drop_pal_name if kind == DROP else self.calm_pal_name if kind == BREAKDOWN else "mixed"
-        hues = self.rng.choice(PALETTES[name])
-        base = [hsv(h) for h in hues]
-        if kind == BREAKDOWN:
-            base = [hsv(h, 0.9, 0.9) for h in hues]
-        self.palette = base
+        """Colour lock: every palette in a song is built from the song's one base hue."""
+        if self._song_hue is None:
+            self._song_hue = self.rng.choice(PALETTES[self.drop_pal_name])[0]
+        h = self._song_hue
+        if kind == DROP:
+            self.palette = [hsv(h), hsv(h + 180)]                       # base + complementary accent
+        elif kind == BREAKDOWN:
+            self.palette = [hsv(h - 20, 0.85, 0.9), hsv(h + 25, 0.85, 0.9)]
+        else:
+            self.palette = [hsv(h), hsv(h + 35)]                        # analogous pair
 
     def drop_style_at(self, section_beats: float, setting: str = "auto") -> str:
         if setting in DROP_STYLES:
             return setting
         rot = DROP_ROTATION[self.genre]
-        return rot[int(section_beats // 32) % len(rot)]
+        i = int(section_beats // 32) + max(0, self._drop_n - 1) * DROP_OFFSET
+        style = rot[i % len(rot)]
+        if self._drop_n == 1:   # the first drop keeps the heaviest looks in reserve
+            while style in BIG_STYLES:
+                i += 1
+                style = rot[i % len(rot)]
+        return style
 
     def render(self, st: MusicState, ctl: Controls) -> list[FixtureState]:
         if st.section_index != self.section_index:
+            if st.section_index < self.section_index:   # a new song
+                self._song_hue, self._drop_n = None, 0
             self.section_index = st.section_index
+            if st.section == DROP:
+                self._drop_n += 1
             if st.section != BUILD:  # builds keep the previous colours and drain them to white
                 self._pick_palette(st.section)
         self._hz_cap = ctl.max_strobe_hz if ctl.strobe_enabled else 2.0   # wash flashing obeys the strobe safety too
@@ -181,15 +210,22 @@ class ShowEngine:
                 fs.intensity = 0.35 * st.snare * self.snare_amt if st.energy > 0.6 else 0.0
         else:
             self._g_pulse(st, f, fs)
-        self._adapt(st, f, fs)
+        self._adapt(st, f, fs, look in ("pulse", "wave"))
+        if st.section == INTRO:
+            fs.intensity *= 0.6 + 0.4 * st.section_progress
+        elif st.section == OUTRO:
+            fs.intensity *= 1.0 - 0.8 * st.section_progress
 
-    def _adapt(self, st: MusicState, f: Fixture, fs: FixtureState):
+    def _adapt(self, st: MusicState, f: Fixture, fs: FixtureState, feature: bool = False):
         """Groove looks only hit as hard as the music: blend each par from a soft colour wave (no kick) to the
-        look itself (steady kick), and scale it all by the smoothed loudness. Strobes need the drive too."""
+        look itself (steady kick), and scale it all by the smoothed loudness. Strobes need the drive too.
+        feature: looks that light every par keep only half of them at full (the half swaps every 8 bars)."""
         d = self._drive
         if f.kind in (WASH, DIMMER):
             soft = self._calm(st) * (0.15 + 0.45 * self._level) * (0.7 + 0.3 * wave(f.x * 0.5 - st.beat / 16))
             fs.intensity = (soft + (fs.intensity - soft) * d) * (0.6 + 0.4 * self._level)
+            if feature and (f.index + int(st.section_beats // FEATURE_BEATS)) % 2:
+                fs.intensity *= UNFEATURED
         elif f.kind == MOVER:
             fs.intensity *= 0.6 + 0.4 * d
         elif f.kind == STROBE:
@@ -197,7 +233,7 @@ class ShowEngine:
 
     def _g_pulse(self, st: MusicState, f: Fixture, fs: FixtureState):
         A, B = self.palette[0], self.palette[-1]
-        calm = 0.7 if st.section in (INTRO, OUTRO) else 1.0
+        calm = self._calm(st)
         swap = st.bar % 2
         if f.kind in (WASH, DIMMER):
             fs.set_color(A if (f.index + swap) % 2 == 0 else B)
@@ -213,7 +249,7 @@ class ShowEngine:
 
     @staticmethod
     def _calm(st: MusicState) -> float:
-        return 0.7 if st.section in (INTRO, OUTRO) else 1.0
+        return 0.5 if st.section in (INTRO, OUTRO) else 1.0
 
     def _g_wave(self, st, f, fs):
         """colour wave rolling across the rig, a bright band riding it, kick on top; movers cross slowly"""
@@ -228,7 +264,7 @@ class ShowEngine:
             self._move(f, fs, side * math.sin(2 * math.pi * st.beat / 16) * 0.8, 0.15)
 
     def _g_ping_pong(self, st, f, fs):
-        """one light per group bounces across on the beat, the rest pulse low on the kick; movers swap sides per bar"""
+        """one light per group bounces across on the beat, the rest glow low on the kick; movers sweep side to side (2 bars)"""
         A, B = self.palette[0], self.palette[-1]
         n = max(1, f.group_size)
         step = int(st.beat) % (2 * n - 2 if n > 2 else n)
@@ -236,14 +272,14 @@ class ShowEngine:
         if f.kind in (WASH, DIMMER):
             lit = pos == f.index
             fs.set_color(A if lit else B)
-            fs.intensity = self._calm(st) * (0.9 if lit else 0.1 + 0.35 * st.kick)
+            fs.intensity = self._calm(st) * (0.9 if lit else 0.05 + 0.2 * st.kick)
         elif f.kind == MOVER:
             fs.set_color(B if f.index % 2 else A)
             fs.intensity = self._calm(st) * (0.5 + 0.3 * st.kick)
-            self._move(f, fs, (1 if (st.bar + f.index) % 2 else -1) * 0.6, 0.25)
+            self._move(f, fs, math.sin(2 * math.pi * (st.beat / 8 + f.index * 0.5)) * 0.6, 0.25)
 
     def _g_center_out(self, st, f, fs):
-        """each beat lights the next ring out from the middle; movers fan open and shut once a bar"""
+        """each beat lights the next ring out from the middle; movers fan open and shut every 2 bars"""
         A, B = self.palette[0], self.palette[-1]
         n = max(1, f.group_size)
         rings = (n + 1) // 2
@@ -251,16 +287,17 @@ class ShowEngine:
         if f.kind in (WASH, DIMMER):
             lit = ring == int(st.beat) % rings
             fs.set_color(A if (st.bar % 2 == 0) == lit else B)
-            fs.intensity = self._calm(st) * (0.75 + 0.25 * st.kick if lit else 0.1 + 0.25 * st.kick)
+            fs.intensity = self._calm(st) * (0.75 + 0.25 * st.kick if lit else 0.05 + 0.15 * st.kick)
         elif f.kind == MOVER:
             fs.set_color(A if f.index % 2 else B)
             fs.intensity = self._calm(st) * (0.5 + 0.3 * st.kick)
-            self._move(f, fs, (f.x - 0.5) * 2 * wave(st.beat / 4 - 0.25), 0.1)
+            self._move(f, fs, (f.x - 0.5) * 2 * wave(st.beat / 8 - 0.25), 0.1)
 
     def _breakdown(self, st: MusicState, f: Fixture, fs: FixtureState):
         """One calm look that follows the music: colour waves breathing with the smoothed loudness, a gentle pulse
         only while the kick is still in (some breakdowns keep it), white sparkles only on real hi-hats, and the
-        colours warming toward white over the last third when a build comes next."""
+        colours warming toward white over the last third when a build comes next. Restraint: a slow spotlight
+        drifts across the rig (one pass per 8 bars) and only ~a quarter of the pars are bright at once."""
         A, B = self.palette[0], self.palette[-1]
         lvl, d = self._level, self._drive
         breathe = 0.65 + 0.35 * wave(st.beat / 16)
@@ -269,7 +306,9 @@ class ShowEngine:
             base = mix(A, B, wave(f.x * 0.8 + st.beat / 32))
             spark = st.hat * (_hash01(f.index * 31 + f.group_size, int(st.beat * 2)) < 0.3)
             fs.set_color(mix(mix(base, WHITE, 0.25 * lift), WHITE, 0.6 * spark))
-            fs.intensity = (0.08 + 0.5 * lvl) * breathe * (1 + 0.3 * lift) + 0.25 * d * st.kick + 0.35 * spark
+            spot = 0.15 + 0.85 * wave(f.x * 0.9 - st.beat / 32) ** 3
+            fs.intensity = ((0.06 + 0.7 * lvl) * breathe * (1 + 0.3 * lift) * spot + 0.25 * d * st.kick * (0.4 + 0.6 * spot)
+                            + 0.35 * spark)
         elif f.kind == MOVER:
             fs.set_color(mix(B, A, wave(st.beat / 32 + f.index * 0.3)))
             fs.intensity = (0.2 + 0.25 * lvl) * breathe
@@ -281,7 +320,8 @@ class ShowEngine:
         p = st.section_progress
         if st.next_section == DROP and st.beats_to_next is not None:
             if st.beats_to_next <= 1.0:
-                fs.intensity = 0.0       # the breath before the drop (blinders too)
+                # the breath before the drop: pars dip to a soft glow (never pitch black), everything else dark
+                fs.intensity = PRE_DROP_GLOW if f.kind in (WASH, DIMMER) else 0.0
                 self._move(f, fs, 0.0, 1.0)
                 return
         if self._stage2(st):
@@ -291,7 +331,7 @@ class ShowEngine:
         # stage-2 look, so the step up is obvious. Every other build keeps the full ramp.
         if st.build_stage2_ahead:
             p = min(p, STAGE1_TOP)
-        div = 1 if p < 0.25 else 2 if p < 0.5 else 4 if p < 0.75 else 8
+        div = 0.25 if p < 0.15 else 0.5 if p < 0.3 else 1 if p < 0.45 else 2 if p < 0.6 else 4 if p < 0.8 else 8   # 1 step/bar -> 1/32s
         div = self._flash_div(st, div)       # chase flashing always obeys the strobe-rate cap (2 Hz with strobes off)
         color = mix(self.palette[0], WHITE, p ** 1.5)
         sub = st.beat * div
@@ -371,7 +411,7 @@ class ShowEngine:
 
     # ---- drop styles. Each handles every fixture kind, so any rig subset looks good:
     #      washes/dimmers carry the look on their own, movers and strobes add to it.
-    def _flash_div(self, st: MusicState, want: int) -> int:
+    def _flash_div(self, st: MusicState, want: float) -> float:
         """Largest flash subdivision <= want that stays under the strobe-rate cap."""
         d = want
         while d > 1 and st.bpm / 60 * d > self._hz_cap:
@@ -469,18 +509,19 @@ class ShowEngine:
             fs.intensity = self.strobe_amt * max(st.snare ** 2 * self.snare_amt, (k ** 6) * 0.6)
 
     def _d_rainbow_chase(self, st, f, fs):
-        """hue rolls across the rig by x position while a comet chases on 1/2 beats"""
+        """palette chase (kept the old name): the song's colours roll across the rig while a comet chases on 1/2 beats"""
+        A, B = self.palette[0], self.palette[-1]
         k = st.kick
-        hue = f.x * 300 + st.beat * 40
+        roll = wave(f.x * 0.8 + st.beat / 8)
         if f.kind in (WASH, DIMMER):
             n = max(1, f.group_size)
             head = int(st.beat * 2) % n
             d = (head - f.index) % n                       # steps behind the comet head
             tail = max(0.0, 1.0 - d / max(2.0, n / 2))
-            fs.set_color(hsv(hue))
+            fs.set_color(mix(A, B, roll))
             fs.intensity = max(0.12 + 0.88 * tail * (0.65 + 0.35 * k), st.snare * self.snare_amt * 0.8)
         elif f.kind == MOVER:
-            fs.set_color(hsv(hue + 120))
+            fs.set_color(mix(B, A, roll))
             fs.intensity = 0.6 + 0.4 * k
             ph = f.x * 0.5
             self._move(f, fs, math.sin(2 * math.pi * (st.beat / 8 + ph)) * 0.8,
@@ -574,14 +615,17 @@ class ShowEngine:
             fs.intensity = self.strobe_amt * st.snare ** 2 * self.snare_amt
 
     def _d_color_bomb(self, st, f, fs):
-        """a brand-new colour on every beat across the whole rig; movers jump to new spots every bar"""
+        """a new colour on every beat across the whole rig, from the song's palette (base, accent, their blend, a
+        pastel); movers jump to new spots every bar"""
+        A, B = self.palette[0], self.palette[-1]
         bi, k = int(st.beat), st.kick
-        hue = _hash01(bi, 7) * 360
+        cols = (A, B, mix(A, B, 0.5), mix(A, WHITE, 0.5))
+        c = int(_hash01(bi, 7) * 4)
         if f.kind in (WASH, DIMMER):
-            fs.set_color(hsv(hue))
+            fs.set_color(cols[c])
             fs.intensity = max(0.2 + 0.8 * k, st.snare * self.snare_amt * 0.9)
         elif f.kind == MOVER:
-            fs.set_color(hsv(hue + 180))
+            fs.set_color(cols[(c + 2) % 4])
             fs.intensity = 0.5 + 0.5 * k
             self._move(f, fs, (_hash01(st.bar * 4 + f.index, 3) - 0.5) * 1.8, -0.7 + 0.8 * _hash01(st.bar * 4 + f.index, 5))
         elif f.kind == STROBE:
