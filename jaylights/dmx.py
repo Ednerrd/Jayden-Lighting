@@ -33,10 +33,17 @@ class NullOutput(DmxOutput):
 class EnttecPro(DmxOutput):
     name = "enttec_pro"
 
-    def __init__(self, port: str):
+    def __init__(self, port: str, fps: float = 40):
         import serial  # pyserial
 
         self.ser = serial.Serial(port, baudrate=57600, timeout=1)
+        self._data = bytearray(512)
+        self._lock = threading.Lock()
+        self._dirty = threading.Event()
+        self._run = True
+        self._min_period = 1.0 / max(1.0, fps)
+        self._t = threading.Thread(target=self._loop, daemon=True)
+        self._t.start()
 
     @staticmethod
     def packet(data: bytes) -> bytes:
@@ -45,9 +52,30 @@ class EnttecPro(DmxOutput):
         return bytes([0x7E, 6, n & 0xFF, n >> 8]) + payload + b"\xE7"
 
     def send(self, universes):
-        self.ser.write(self.packet(universes.get(0, bytearray(512))))
+        with self._lock:
+            self._data[:] = universes.get(0, bytearray(512))[:512].ljust(512, b"\x00")
+        self._dirty.set()
+
+    def _loop(self):
+        while self._run:
+            if not self._dirty.wait(timeout=0.5):
+                continue
+            self._dirty.clear()
+            t0 = time.perf_counter()
+            with self._lock:
+                pkt = self.packet(bytes(self._data))
+            try:
+                self.ser.write(pkt)
+            except Exception:
+                time.sleep(0.5)
+            dt = time.perf_counter() - t0
+            if dt < self._min_period:
+                time.sleep(self._min_period - dt)
 
     def close(self):
+        self._run = False
+        self._dirty.set()
+        self._t.join(timeout=1)
         self.ser.close()
 
 
@@ -132,7 +160,7 @@ class ArtNet(DmxOutput):
 def make_output(cfg: dict) -> DmxOutput:
     kind = cfg.get("type", "none")
     if kind == "enttec_pro":
-        return EnttecPro(cfg.get("port", "COM3"))
+        return EnttecPro(cfg.get("port", "COM3"), fps=float(cfg.get("fps", 40)))
     if kind == "open_dmx":
         return OpenDmx(cfg.get("port", "COM3"), fps=min(30, cfg.get("fps", 30)))
     if kind == "artnet":

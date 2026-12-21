@@ -221,5 +221,10 @@ def parse_rig(text: str) -> Rig:
                 warnings.append(f"{f.name}: channel {c} overlaps {used[(f.universe, c)]}")
                 break
             used[(f.universe, c)] = f.name
-    return Rig(fixtures=fixtures, output=d.get("output", {"type": "none"}), safety=d.get("safety", {}),
+    output = d.get("output", {"type": "none"})
+    if output.get("type") in ("enttec_pro", "open_dmx"):
+        for f in fixtures:
+            if f.universe != 0:
+                warnings.append(f"{f.name}: universe {f.universe} ignored by {output['type']} (only universe 0 is sent)")
+    return Rig(fixtures=fixtures, output=output, safety=d.get("safety", {}),
                warnings=warnings)

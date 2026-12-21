@@ -8,13 +8,13 @@
    },
    "beatF": 0.992407361790694,
    "dbAcc": 0.9975598466372023,
-   "drop_recall": 0.9019607843137255,
+   "drop_recall": 1.0,
    "drop_fp": 0.16666666666666666,
-   "build_recall": 0.6862745098039216,
+   "build_recall": 0.7843137254901961,
    "build_fp": 0.625,
-   "frame": 0.7830449203714097,
-   "frame_coarse": 0.8362321109874612,
-   "dropF1": 0.8203555099531922
+   "frame": 0.8324123703941412,
+   "frame_coarse": 0.848254010775995,
+   "dropF1": 0.837192311813386
   },
   "off_js/auto": {
    "n": 24,
@@ -24,13 +24,13 @@
    },
    "beatF": 0.992407361790694,
    "dbAcc": 0.9975598466372023,
-   "drop_recall": 0.9019607843137255,
+   "drop_recall": 1.0,
    "drop_fp": 0.16666666666666666,
-   "build_recall": 0.6862745098039216,
+   "build_recall": 0.7843137254901961,
    "build_fp": 0.625,
-   "frame": 0.7830449203714097,
-   "frame_coarse": 0.8362321109874612,
-   "dropF1": 0.8203555099531922
+   "frame": 0.8324123703941412,
+   "frame_coarse": 0.848254010775995,
+   "dropF1": 0.837192311813386
   }
  },
  "tracks": [
@@ -276,7 +276,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 12.0
+   "secs": 14.2
   },
   {
    "name": "house_nokick_build",
@@ -492,7 +492,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.6
+   "secs": 13.9
   },
   {
    "name": "house_pickup_gap4",
@@ -717,7 +717,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.4
+   "secs": 12.9
   },
   {
    "name": "house_soft_kickbreak",
@@ -819,34 +819,34 @@
       "sections": {
        "build": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.625,
-      "frame_coarse": 0.8435430463576159,
-      "dropF1": 0.7993630573248408,
+      "frame": 0.8170529801324503,
+      "frame_coarse": 0.8170529801324503,
+      "dropF1": 0.7733333333333333,
       "det_sections": [
        [
         "intro",
@@ -881,11 +881,21 @@
        [
         "breakdown",
         173.12,
+        188.85
+       ],
+       [
+        "build",
+        188.85,
         204.59
        ],
        [
-        "groove",
+        "drop",
         204.59,
+        291.14
+       ],
+       [
+        "outro",
+        291.14,
         302.02
        ]
       ]
@@ -901,34 +911,34 @@
       "sections": {
        "build": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.625,
-      "frame_coarse": 0.8435430463576159,
-      "dropF1": 0.7993630573248408,
+      "frame": 0.8170529801324503,
+      "frame_coarse": 0.8170529801324503,
+      "dropF1": 0.7733333333333333,
       "det_sections": [
        [
         "intro",
@@ -963,11 +973,21 @@
        [
         "breakdown",
         173.12,
+        188.85
+       ],
+       [
+        "build",
+        188.85,
         204.59
        ],
        [
-        "groove",
+        "drop",
         204.59,
+        291.14
+       ],
+       [
+        "outro",
+        291.14,
         302.01
        ]
       ]
@@ -975,7 +995,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.6
+   "secs": 13.8
   },
   {
    "name": "prog_modest_drop",
@@ -1200,7 +1220,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 10.0
+   "secs": 12.3
   },
   {
    "name": "prog_longintro",
@@ -1445,7 +1465,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 12.0
+   "secs": 13.9
   },
   {
    "name": "melodic_soft",
@@ -1661,7 +1681,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 12.0
+   "secs": 13.4
   },
   {
    "name": "melodic_pickup8",
@@ -1749,32 +1769,32 @@
       "sections": {
        "build": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.5300859598853869,
-      "frame_coarse": 0.7707736389684814,
-      "dropF1": 0.6666666666666666,
+      "frame": 0.7994269340974212,
+      "frame_coarse": 0.7994269340974212,
+      "dropF1": 0.6956521739130435,
       "det_sections": [
        [
         "intro",
@@ -1799,11 +1819,21 @@
        [
         "breakdown",
         108.75,
+        138.75
+       ],
+       [
+        "build",
+        138.75,
         168.75
        ],
        [
-        "groove",
+        "drop",
         168.75,
+        251.26
+       ],
+       [
+        "outro",
+        251.26,
         261.75
        ]
       ]
@@ -1819,32 +1849,32 @@
       "sections": {
        "build": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.5300859598853869,
-      "frame_coarse": 0.7707736389684814,
-      "dropF1": 0.6666666666666666,
+      "frame": 0.7994269340974212,
+      "frame_coarse": 0.7994269340974212,
+      "dropF1": 0.6956521739130435,
       "det_sections": [
        [
         "intro",
@@ -1869,11 +1899,21 @@
        [
         "breakdown",
         108.75,
+        138.75
+       ],
+       [
+        "build",
+        138.75,
         168.75
        ],
        [
-        "groove",
+        "drop",
         168.75,
+        251.26
+       ],
+       [
+        "outro",
+        251.26,
         261.75
        ]
       ]
@@ -1881,7 +1921,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.4
+   "secs": 10.7
   },
   {
    "name": "techno_driving",
@@ -2116,7 +2156,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 9.8
+   "secs": 10.4
   },
   {
    "name": "techno_135_nobuild_gap",
@@ -2381,7 +2421,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.0
+   "secs": 12.2
   },
   {
    "name": "dubstep_halftime",
@@ -2606,7 +2646,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 5.8
+   "secs": 5.7
   },
   {
    "name": "dubstep_masking_sub",
@@ -2955,7 +2995,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 8.4
+   "secs": 8.0
   },
   {
    "name": "dubstep_riddim_150",
@@ -3184,7 +3224,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 7.0
+   "secs": 6.0
   },
   {
    "name": "trap_808_140",
@@ -3409,7 +3449,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 6.1
+   "secs": 5.6
   },
   {
    "name": "trap_150_gap",
@@ -3634,7 +3674,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 7.7
+   "secs": 6.6
   },
   {
    "name": "trap_130_swing",
@@ -3855,7 +3895,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 6.7
+   "secs": 6.8
   },
   {
    "name": "dnb_174_classic",
@@ -4086,7 +4126,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 10.9
+   "secs": 10.5
   },
   {
    "name": "dnb_172_kickbuild",
@@ -4160,12 +4200,12 @@
       "sections": {
        "build": {
         "n": 2,
-        "hit": 0,
-        "loose": 1,
+        "hit": 1,
+        "loose": 2,
         "fp": 1,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
-         false,
+         true,
          false
         ],
         "fp_times": [
@@ -4174,28 +4214,33 @@
        },
        "drop": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
-         false,
+         true,
          true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.4831578947368421,
-      "frame_coarse": 0.4831578947368421,
-      "dropF1": 0.5913621262458472,
+      "frame": 0.7178947368421053,
+      "frame_coarse": 0.7178947368421053,
+      "dropF1": 0.7445255474452555,
       "det_sections": [
        [
         "intro",
         0.0,
+        44.65
+       ],
+       [
+        "build",
+        44.65,
         55.82
        ],
        [
-        "groove",
+        "drop",
         55.82,
         145.11
        ],
@@ -4232,12 +4277,12 @@
       "sections": {
        "build": {
         "n": 2,
-        "hit": 0,
-        "loose": 1,
+        "hit": 1,
+        "loose": 2,
         "fp": 1,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
-         false,
+         true,
          false
         ],
         "fp_times": [
@@ -4246,28 +4291,33 @@
        },
        "drop": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
-         false,
+         true,
          true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.4831578947368421,
-      "frame_coarse": 0.4831578947368421,
-      "dropF1": 0.5913621262458472,
+      "frame": 0.7178947368421053,
+      "frame_coarse": 0.7178947368421053,
+      "dropF1": 0.7445255474452555,
       "det_sections": [
        [
         "intro",
         0.0,
+        44.65
+       ],
+       [
+        "build",
+        44.65,
         55.82
        ],
        [
-        "groove",
+        "drop",
         55.82,
         145.11
        ],
@@ -4296,7 +4346,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 9.7
+   "secs": 9.6
   },
   {
    "name": "dnb_175_pickup",
@@ -4536,7 +4586,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 10.5
+   "secs": 10.1
   },
   {
    "name": "house_heavy_limit",
@@ -4776,7 +4826,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 10.7
+   "secs": 9.6
   },
   {
    "name": "prog_nogroove_hp",
@@ -4855,32 +4905,32 @@
       "sections": {
        "build": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.5212489158716392,
-      "frame_coarse": 0.7398091934084996,
-      "dropF1": 0.5,
+      "frame": 0.8178664353859497,
+      "frame_coarse": 0.8178664353859497,
+      "dropF1": 0.7741935483870968,
       "det_sections": [
        [
         "intro",
@@ -4905,11 +4955,21 @@
        [
         "breakdown",
         90.26,
+        150.24
+       ],
+       [
+        "build",
+        150.24,
         165.24
        ],
        [
-        "groove",
+        "drop",
         165.24,
+        277.75
+       ],
+       [
+        "outro",
+        277.75,
         288.25
        ]
       ]
@@ -4925,32 +4985,32 @@
       "sections": {
        "build": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 2,
-        "hit": 1,
-        "loose": 1,
+        "hit": 2,
+        "loose": 2,
         "fp": 0,
-        "det": 1,
+        "det": 2,
         "hit_flags": [
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.5212489158716392,
-      "frame_coarse": 0.7398091934084996,
-      "dropF1": 0.5,
+      "frame": 0.8178664353859497,
+      "frame_coarse": 0.8178664353859497,
+      "dropF1": 0.7741935483870968,
       "det_sections": [
        [
         "intro",
@@ -4975,11 +5035,21 @@
        [
         "breakdown",
         90.26,
+        150.24
+       ],
+       [
+        "build",
+        150.24,
         165.24
        ],
        [
-        "groove",
+        "drop",
         165.24,
+        277.75
+       ],
+       [
+        "outro",
+        277.75,
         288.24
        ]
       ]
@@ -4987,7 +5057,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.9
+   "secs": 12.2
   },
   {
    "name": "techno_pickup_silence",
@@ -5238,7 +5308,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.6
+   "secs": 11.7
   },
   {
    "name": "melodic_130_gap1",
@@ -5340,34 +5410,34 @@
       "sections": {
        "build": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.6255506607929515,
-      "frame_coarse": 0.8440528634361234,
-      "dropF1": 0.8,
+      "frame": 0.8176211453744493,
+      "frame_coarse": 0.8176211453744493,
+      "dropF1": 0.7737704918032787,
       "det_sections": [
        [
         "intro",
@@ -5402,11 +5472,21 @@
        [
         "breakdown",
         162.71,
+        177.48
+       ],
+       [
+        "build",
+        177.48,
         192.25
        ],
        [
-        "groove",
+        "drop",
         192.25,
+        273.5
+       ],
+       [
+        "outro",
+        273.5,
         283.87
        ]
       ]
@@ -5422,34 +5502,34 @@
       "sections": {
        "build": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        },
        "drop": {
         "n": 3,
-        "hit": 2,
-        "loose": 2,
+        "hit": 3,
+        "loose": 3,
         "fp": 0,
-        "det": 2,
+        "det": 3,
         "hit_flags": [
          true,
          true,
-         false
+         true
         ],
         "fp_times": []
        }
       },
-      "frame": 0.6255506607929515,
-      "frame_coarse": 0.8440528634361234,
-      "dropF1": 0.8,
+      "frame": 0.8176211453744493,
+      "frame_coarse": 0.8176211453744493,
+      "dropF1": 0.7737704918032787,
       "det_sections": [
        [
         "intro",
@@ -5484,11 +5564,21 @@
        [
         "breakdown",
         162.71,
+        177.48
+       ],
+       [
+        "build",
+        177.48,
         192.25
        ],
        [
-        "groove",
+        "drop",
         192.25,
+        273.5
+       ],
+       [
+        "outro",
+        273.5,
         283.86
        ]
       ]
@@ -5496,7 +5586,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.1
+   "secs": 14.2
   },
   {
    "name": "house_120_swing",
@@ -5725,7 +5815,7 @@
      "js_vs_py": []
     }
    },
-   "secs": 11.9
+   "secs": 13.3
   }
  ]
 }

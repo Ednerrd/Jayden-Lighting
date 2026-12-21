@@ -336,11 +336,12 @@
       cuts.push(b);
       for (let i = 0; i < cuts.length - 1; i++) pieces.push([cuts[i], cuts[i + 1], f, i > 0]);
     }
-    const fp = pieces.filter(p => p[2]).map(p => mean(power, p[0], p[1])), top = fp.length ? Math.max(...fp) : 1;
+    const headPower = (a, b) => mean(power, a, Math.min(b, a + 16));
+    const fp = pieces.filter(p => p[2]).map(p => headPower(p[0], p[1])), top = fp.length ? Math.max(...fp) : 1;
     const kinds = pieces.map(([a, b, f, jumped], i) => {
       if (!f) return BREAKDOWN;
       const afterGap = i > 0 && (!pieces[i - 1][2] || jumped), margin = i === 1 ? 0.08 : 0.2;
-      return afterGap && mean(power, a, b) >= top - margin ? DROP : GROOVE;
+      return afterGap && headPower(a, b) >= top - margin ? DROP : GROOVE;
     });
     const out = [], last = () => out[out.length - 1];
     pieces.forEach(([a, b, f], i) => {
@@ -500,6 +501,7 @@
       this.preDrop = null; this.preDropLow = 0;
       this.lowRef = null; this.peakRef = null; this.cooldownUntil = -1; this.kickBeat = 0; this.prevKickE = -9;
       this.dropRefEnergy = null; this.full = true; this.emptyBeats = 0;
+      this.updateEvery = Math.max(1, roundHalfEven(0.185 * fr));
       this.fbufMax = Math.floor(16 * fr); this.fbuf = []; this.beatFrames = []; this.dbScore = [0, 0, 0, 0]; this.dbHoldUntil = -1;
       this.st = newState(); this.st.locked = false; this.kEnv = 0; this.sEnv = 0; this.hEnv = 0;
       this.dec = { kick: Math.exp(-1 / (0.12 * fr)), snare: Math.exp(-1 / (0.09 * fr)), hat: Math.exp(-1 / (0.05 * fr)) };
@@ -510,7 +512,7 @@
       this.beatPos = b + (this.beatPos - b); this.dbHoldUntil = this.beatPos + 64;
     }
     nudgeHalfBeat() { this.beatPos += 0.5; this.flipVotes = 0; }
-    newAcc() { return { kick: 0, kickOn: 0, snareOn: 0, tension: [], energy: [], low: [], snares: 0 }; }
+    newAcc() { return { kick: 0, tension: [], energy: [], low: [], snares: 0 }; }
     bAt(dt) { return this.beatPos + dt * this.bpm / 60; }
     kickRunning(beats = 4) {
       if (this.hist.length < 4) return true;
@@ -524,11 +526,10 @@
       this.kEnv = Math.max(k, this.kEnv * this.dec.kick); this.sEnv = Math.max(s, this.sEnv * this.dec.snare); this.hEnv = Math.max(h, this.hEnv * this.dec.hat);
       this.envBuf.push(this.gEnv.g(0.6 * kf + 0.25 * sf + 0.15 * F.flux[i])); if (this.envBuf.length > this.envMax) this.envBuf.shift();
       this.phaseBuf.push(0.5 * this.nKick.g(kf) + 0.5 * this.nSnare.g(sf)); if (this.phaseBuf.length > this.phaseMax) this.phaseBuf.shift();
-      if (this.frame % 16 === 0 && this.envBuf.length > fr * 6) this.updateTempo();
+      if (this.frame % this.updateEvery === 0 && this.envBuf.length > fr * 6) this.updateTempo();
       let prev = this.beatPos; this.beatPos += this.bpm / 60 / fr;
 
       // THE DROP: the sub level itself crossing up (onset detectors get deafened by risers and snare rolls)
-      const frac = this.beatPos - Math.floor(this.beatPos);
       const prevLow = this.prevKickE; this.prevKickE = kE;
       const h4 = this.hist.slice(-4);
       if (!this.forced && (this.section === BUILD || this.section === BREAKDOWN) && this.preDrop === null
@@ -540,7 +541,7 @@
         if (kE > level && level >= prevLow && (this.emptyBeats >= 1 || recent < this.peakRef - 0.35)) {
           this.kickBeat = this.bAt(-0.5 / fr);
           const b = roundHalfEven(this.kickBeat);
-          this.preDrop = [this.section, this.sectionStart, this.downbeat, b];
+          this.preDrop = [this.section, this.sectionStart, this.downbeat, b, this.dbScore.slice()];
           this.preDropLow = recent;
           this.beatPos += b - this.kickBeat; prev = this.beatPos - 1e-6;
           this.downbeat = mod(b, 4); this.dbScore[mod(b, 4)] += 3.0;
@@ -550,7 +551,6 @@
 
       const a = this.acc, en = 20 * Math.log10(F.rms[i] + 1e-6);
       a.kick = Math.max(a.kick, kf);
-      if (frac < 0.15) { a.kickOn = Math.max(a.kickOn, kf); a.snareOn = Math.max(a.snareOn, sf); }
       a.energy.push(en); a.low.push(kE);
       a.tension.push(F.hat_e[i] + 2 * Math.log(F.centroid[i] + 1) + 3 * F.flatness[i]); if (s > 0) a.snares++;
       this.fbuf.push(i); if (this.fbuf.length > this.fbufMax) this.fbuf.shift();
@@ -598,7 +598,8 @@
       const a = this.acc, ended = Math.floor(this.beatPos) - 1;
       // downbeat: every bar, run the offline "1" finder over the last ~16 s of frames; change only on 2 votes
       this.beatFrames.push([this.frame, ended + 1]); if (this.beatFrames.length > 48) this.beatFrames.shift();
-      if (mod(ended + 1, 4) === 0 && this.beatFrames.length >= 17 && this.beatPos > this.dbHoldUntil) {
+      if (mod(ended + 1, 4) === 0 && this.beatFrames.length >= 17 && this.beatPos > this.dbHoldUntil
+          && this.full && this.section !== BUILD && this.section !== BREAKDOWN) {
         const first = this.frame - this.fbuf.length + 1;
         const bf = this.beatFrames.filter(([fn]) => fn - first >= 0).map(([fn, bn]) => [fn - first, bn]);
         if (bf.length >= 13) {
@@ -639,7 +640,7 @@
           const peaks = h.slice(-3).map(x => x.peak);
           const weak = this.dropRefEnergy !== null && energy < this.dropRefEnergy - 4;
           if (weak || mean(peaks) < Math.max(this.peakRef - 0.45, this.preDropLow + 0.2)) {
-            const [p, s, o] = this.preDrop; this.section = p; this.sectionStart = s; this.downbeat = o; this.sectionIndex++;
+            const [p, s, o, , prevDbScore] = this.preDrop; this.section = p; this.sectionStart = s; this.downbeat = o; this.dbScore = prevDbScore; this.sectionIndex++;
             this.cooldownUntil = this.beatPos + 16;
           } else {
             const e = mean(h.slice(-3).map(x => x.energy));
@@ -744,14 +745,14 @@
       if (DROP_STYLES.includes(setting)) return setting;
       const rot = DROP_ROTATION[this.genre]; return rot[Math.floor(sectionBeats / 32) % rot.length];
     }
-    render(st, ctl) {
+    render(st, ctl, dt = null) {
       this.hzCap = ctl.strobeEnabled === false ? 2 : ctl.maxStrobe;   // wash flashing obeys the strobe safety too
       if (st.section === DROP) this.style = this.dropStyleAt(st.section_beats, ctl.dropStyle);
       if (st.section_index !== this.secIdx) { this.secIdx = st.section_index; if (st.section !== BUILD) this.pick(st.section); }
       const out = this.fx.map(f => ({ i: 0, c: [1, 1, 1], hz: 0, pan: f.pan_center, tilt: f.tilt_center }));
       const look = st.section === DROP ? this.drop : st.section === BUILD ? this.build : st.section === BREAKDOWN ? this.breakdown : this.groove;
       this.fx.forEach((f, i) => look.call(this, st, f, out[i]));
-      return this.post(st, ctl, out);
+      return this.post(st, ctl, out, dt);
     }
     move(f, o, dp, dt) { o.pan = f.pan_center + dp * f.pan_span; o.tilt = f.tilt_center + dt * f.tilt_span * f.tilt_up; }
     groove(st, f, o) {
@@ -871,9 +872,13 @@
       else if (f.kind === "strobe") { o.c = WHITE; o.i = this.strobeAmt * st.snare ** 2 * this.snareAmt; }
       else if (f.kind === "blinder") o.i = st.beat_in_bar < 0.15 ? 0.6 * (1 - st.beat_in_bar / 0.15) : 0;
     }
-    post(st, ctl, out) {
+    post(st, ctl, out, dt = null) {
       let a = st.section === BREAKDOWN ? 0.08 : 0.3;
       if (st.section === DROP && st.section_beats < 1) a = 0.55;   // impact: movers snap round to the crowd
+      if (dt !== null) {
+        const dtClamped = clamp(dt, 0, 0.2);
+        a = 1 - Math.pow(1 - a, dtClamped * 30);
+      }
       this.fx.forEach((f, i) => {
         const o = out[i], sm = this.smooth[i];
         if (this.first) { sm.pan = o.pan; sm.tilt = o.tilt; }

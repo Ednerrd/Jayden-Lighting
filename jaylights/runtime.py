@@ -66,12 +66,15 @@ def run_show(source, rig: Rig, genre: str = "auto", port: int = 8765, open_brows
     source.start()
     period = 1.0 / fps
     t_start = time.perf_counter()
+    last_t = t_start
     last_viz = 0.0
     try:
         while True:
             t0 = time.perf_counter()
+            dt_frame = t0 - last_t
+            last_t = t0
             st = source.state()
-            states = engine.render(st, ctl)
+            states = engine.render(st, ctl, dt=dt_frame)
             unis = build_universes(rig.fixtures, states, t0)
             out.send(unis)
             if t0 - last_viz >= 1 / 30:

@@ -335,3 +335,78 @@ def test_real_not_even_love_builds():
     assert any(abs(b - 134) < 2 for b in builds), builds
     assert any(abs(d - 75) < 2 for d in drops), drops
     assert any(abs(d - 149) < 2 for d in drops), drops
+
+
+def test_final_drop_with_long_outro_stays_drop():
+    from jaylights.analysis.sections import label_sections
+
+    # 8 intro + 8 build + 16 drop + 32 quiet outro (all "full" sub so they stay in one run)
+    n = 64
+    low = np.concatenate([np.full(16, 0.2), np.full(16, 0.9), np.full(32, 0.8)])
+    energy = np.concatenate([np.full(8, 0.3), np.full(8, 0.5), np.full(16, 0.95), np.full(32, 0.35)])
+    high = np.concatenate([np.full(8, 0.3), np.linspace(0.3, 0.8, 8), np.full(16, 0.9), np.full(32, 0.25)])
+    tension = np.concatenate([np.full(8, 0.2), np.linspace(0.2, 0.9, 8), np.full(16, 0.6), np.full(32, 0.2)])
+    density = np.concatenate([np.full(8, 0.2), np.linspace(0.2, 0.9, 8), np.full(16, 0.8), np.full(32, 0.2)])
+    m = {"kick": low.copy(), "low": low, "energy": energy, "high": high, "tension": tension, "density": density}
+    assert len(m["low"]) == n
+    secs = label_sections(m)
+    kinds = [s.kind for s in secs]
+    assert "drop" in kinds and "build" in kinds and "outro" in kinds, secs
+    drop = next(s for s in secs if s.kind == "drop")
+    assert drop.start_bar == 16, secs
+
+
+def test_live_false_alarm_drop_restores_db_score():
+    la = LiveAnalyzer(SR)
+    orig = np.array([1.0, 0.2, 0.4, 0.1])
+    la._db_score = orig.copy()
+    la._pre_drop = (BUILD, 8.0, 0, 12, orig.copy())
+    la._db_score[12 % 4] += 3.0
+    la.section = DROP
+    la.section_start_beat = 12.0
+    la.beat_pos = 16.0
+    la.peak_ref = 0.0
+    la._pre_drop_low = -1.0
+    for _ in range(8):
+        la.hist.append({"kick": 0.1, "energy": -30.0, "tension": 0.2, "snares": 0, "low": -2.0, "peak": -1.5})
+    la._sections()
+    assert la._pre_drop is None
+    assert la.section == BUILD
+    assert np.allclose(la._db_score, orig)
+
+
+def test_mover_smoothing_is_framerate_independent():
+    from jaylights.state import MusicState
+
+    movers = [f for f in load_rig(None).fixtures if f.kind == "mover"]
+    st = MusicState(section=DROP, section_index=1, section_beats=4.0, beat=4.0, beat_in_bar=0.0, bar=1, kick=1.0)
+    ctl = Controls(drop_style="pump")
+
+    eng30 = ShowEngine(movers, "house")
+    eng60 = ShowEngine(movers, "house")
+    # Prime both at the same initial position
+    eng30.render(st, ctl, dt=1 / 30)
+    eng60.render(st, ctl, dt=1 / 60)
+
+    # Advance target to a different beat and compare 1 frame @ 30fps vs 2 frames @ 60fps
+    st2 = MusicState(section=DROP, section_index=1, section_beats=5.0, beat=5.0, beat_in_bar=1.0, bar=1, kick=0.2)
+    out30 = eng30.render(st2, ctl, dt=1 / 30)
+    eng60.render(st2, ctl, dt=1 / 60)
+    out60 = eng60.render(st2, ctl, dt=1 / 60)
+    for a, b in zip(out30, out60):
+        assert abs(a.pan - b.pan) < 1e-9
+        assert abs(a.tilt - b.tilt) < 1e-9
+
+
+def test_usb_output_warns_on_nonzero_universe():
+    rig = parse_rig("""
+[output]
+type = "enttec_pro"
+port = "COM3"
+[[fixture]]
+name = "Remote Par"
+profile = "rgb_par_7ch"
+address = 1
+universe = 1
+""")
+    assert any("universe 1" in w for w in rig.warnings), rig.warnings

@@ -66,55 +66,11 @@ def bar_features(feats, beat_frames: np.ndarray, downbeat_phase: int, onsets: di
     return bar_starts, m
 
 
-def _segment(m: dict[str, np.ndarray]) -> list[tuple[int, int]]:
-    n = len(m["kick"])
-    if n == 0:
-        return []
-    X = np.stack([m["kick"], m["low"], m["energy"], m["high"], m["density"]], axis=1)
-    X = (X - X.mean(axis=0)) / (X.std(axis=0) + 1e-6)
-
-    def novelty(b, w=PHRASE):
-        if b - 1 < 0 or b + 1 > n:
-            return 0.0
-        a = X[max(0, b - w): b].mean(axis=0)
-        c = X[b: min(n, b + w)].mean(axis=0)
-        return float(np.linalg.norm(a - c))
-
-    # phrase grid offset: usually 0, but some tracks start with pickup bars
-    offset = max(range(PHRASE), key=lambda o: sum(novelty(b) for b in range(o + PHRASE, n, PHRASE)))
-    cands = list(range(offset + PHRASE if offset == 0 else offset, n, PHRASE))
-    nov = {b: novelty(b) for b in cands}
-    # keep every phrase boundary where things change noticeably. Over-splitting is
-    # fine: neighbouring segments that end up with the same label get merged later.
-    bounds = [0] + [b for b in cands if nov[b] > 1.0]
-    bounds.append(n)
-    bounds = sorted(set(bounds))
-    return [(a, b) for a, b in zip(bounds[:-1], bounds[1:]) if b > a]
-
-
 def _slope(y: np.ndarray) -> float:
     if len(y) < 2:
         return 0.0
     x = np.arange(len(y))
     return float(np.polyfit(x, y, 1)[0])
-
-
-def _split_threshold(x: np.ndarray, min_gap: float = 0.15):
-    """Otsu split of per-bar values into two groups. None if they aren't clearly two groups."""
-    v = np.sort(x)
-    if len(v) < 4:
-        return None
-    best, thr = -1.0, None
-    for i in range(1, len(v)):
-        a, b = v[:i], v[i:]
-        between = len(a) * len(b) * (a.mean() - b.mean()) ** 2
-        if between > best:
-            best, thr = between, (v[i - 1] + v[i]) / 2
-            gap = b.mean() - a.mean()
-    lo, hi = v[v <= thr], v[v > thr]
-    if len(lo) == 0 or len(hi) == 0 or hi.mean() - lo.mean() < min_gap:
-        return None
-    return thr
 
 
 def _runs(flags: np.ndarray, min_len: int = 2) -> list[list]:
@@ -187,7 +143,13 @@ def label_sections(m: dict[str, np.ndarray]) -> list[Section]:
         for i, (x, y) in enumerate(zip(cuts[:-1], cuts[1:])):
             pieces.append([x, y, f, i > 0])
 
-    full_power = [power[a:b].mean() for a, b, f, _ in pieces if f]
+    # Score each full stretch on its opening bars (<= 16) so a long quiet outro
+    # attached to the final drop doesn't drag its mean power below the drop threshold
+    # and demote the drop (along with its build and outro) into a groove.
+    def _head_power(a: int, b: int) -> float:
+        return float(power[a:min(b, a + 16)].mean())
+
+    full_power = [_head_power(a, b) for a, b, f, _ in pieces if f]
     top = max(full_power) if full_power else 1.0
     kinds = []
     for i, (a, b, f, jumped) in enumerate(pieces):
@@ -198,7 +160,7 @@ def label_sections(m: dict[str, np.ndarray]) -> list[Section]:
         # right after the intro, a full section is usually the groove; it only counts as
         # a drop if it's as big as the biggest part of the track
         margin = 0.08 if i == 1 else 0.2
-        kinds.append(DROP if after_gap and power[a:b].mean() >= top - margin else GROOVE)
+        kinds.append(DROP if after_gap and _head_power(a, b) >= top - margin else GROOVE)
 
     out: list[Section] = []
     for i, ((a, b, f, _), kind) in enumerate(zip(pieces, kinds)):

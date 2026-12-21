@@ -124,14 +124,10 @@ class LiveAnalyzer:
         self.section = GROOVE
         self.section_index = 0
         self.section_start_beat = 0.0
-        self.no_kick_beats = 0
         self.drop_energy = 0.0
         self.forced: str | None = None
-        self._low_slow = -9.0
-        self._kick_ref = None
         self._pre_drop = None   # set while a drop is still provisional
         self._pre_drop_low = 0.0
-        self._drop_low = None
         self.low_ref = None          # running "drop level" of the sub (log10 power, per-beat median)
         self.peak_ref = None         # same, for the per-beat loudest frame (kick hits)
         self._cooldown_until = -1.0  # no instant drops until this beat (after a false alarm)
@@ -139,6 +135,7 @@ class LiveAnalyzer:
         self._drop_ref_energy = None  # loudness of confirmed drops (dB)
         self._full = True            # is the floor shaking right now (with hysteresis)
         self._empty_beats = 0
+        self._update_every = max(1, int(round(0.185 * fr)))  # ~16 frames at 44.1 kHz (~5.4 Hz)
         # rolling window for finding the "1" with the same method as offline mode
         self._fbuf = deque(maxlen=int(16 * fr))   # (coarse, kick_flux, snare_flux) per frame
         self._beat_frames = deque(maxlen=48)      # (frame number, beat number) at each beat
@@ -194,8 +191,8 @@ class LiveAnalyzer:
         self.env_buf.append(self.g_env(env))
         self.phase_buf.append(0.5 * self._n_kick(f["kick_flux"]) + 0.5 * self._n_snare(f["snare_flux"]))
 
-        # tempo + phase: re-estimate ~5x per second
-        if self.frame % 16 == 0 and len(self.env_buf) > fr * 6:
+        # tempo + phase: re-estimate ~5.4x per second regardless of sample rate
+        if self.frame % self._update_every == 0 and len(self.env_buf) > fr * 6:
             self._update_tempo()
 
         prev_beat = self.beat_pos
@@ -203,7 +200,6 @@ class LiveAnalyzer:
 
         # THE DROP: the sub slams back in after a build / breakdown / pre-drop gap.
         # Fires on the first hit instead of waiting a beat or two.
-        frac = self.beat_pos - math.floor(self.beat_pos)
         # triggered by the sub level itself crossing up (onset detectors get deafened by
         # risers and snare rolls right when it matters)
         prev_low, self._prev_kick_e = self._prev_kick_e, f["kick_e"]
@@ -223,7 +219,7 @@ class LiveAnalyzer:
             if f["kick_e"] > level >= prev_low and (self._empty_beats >= 1 or recent < self.peak_ref - 0.35):
                 self._kick_beat = self._beat_at_latency(-0.5 / fr)
                 b = round(self._kick_beat)
-                self._pre_drop = (self.section, self.section_start_beat, self.downbeat_offset, b)
+                self._pre_drop = (self.section, self.section_start_beat, self.downbeat_offset, b, self._db_score.copy())
                 self._pre_drop_low = recent
                 self.beat_pos += b - self._kick_beat       # the drop is ON the beat
                 prev_beat = self.beat_pos - 1e-6
@@ -236,9 +232,6 @@ class LiveAnalyzer:
         # per-beat accumulation
         acc = self._beat_acc
         acc["kick"] = max(acc["kick"], f["kick_flux"])
-        if frac < 0.15:   # right on the beat: which drum hits here? (for finding the "1")
-            acc["kick_on"] = max(acc["kick_on"], f["kick_flux"])
-            acc["snare_on"] = max(acc["snare_on"], f["snare_flux"])
         acc["energy"].append(20 * math.log10(f["rms"] + 1e-6))
         acc["low"].append(f["kick_e"])
         bright = math.log(f["centroid"] + 1)
@@ -344,7 +337,7 @@ class LiveAnalyzer:
 
     @staticmethod
     def _new_acc():
-        return {"kick": 0.0, "kick_on": 0.0, "snare_on": 0.0, "tension": [], "energy": [], "low": [], "snares": 0}
+        return {"kick": 0.0, "tension": [], "energy": [], "low": [], "snares": 0}
 
     def _on_beat(self):
         """Called when we cross into a new beat: score the beat that just ENDED."""
@@ -352,9 +345,11 @@ class LiveAnalyzer:
         ended = int(math.floor(self.beat_pos)) - 1
 
         # downbeat: every bar, run the offline "1" finder (spectral change + kick on
-        # the beat - snare on the beat) over the last ~16 s. Change only on 2 votes.
+        # the beat - snare on the beat) over the last ~16 s. Skip builds/breakdowns
+        # and empty bars so snare rolls and pads don't outvote real drums.
         self._beat_frames.append((self.frame, ended + 1))
-        if (ended + 1) % 4 == 0 and len(self._beat_frames) >= 17 and self.beat_pos > self._db_hold_until:
+        if ((ended + 1) % 4 == 0 and len(self._beat_frames) >= 17 and self.beat_pos > self._db_hold_until
+                and self._full and self.section not in (BUILD, BREAKDOWN)):
             first = self.frame - len(self._fbuf) + 1
             bf = [(fn - first, bn) for fn, bn in self._beat_frames if fn - first >= 0]
             if len(bf) >= 13:
@@ -417,8 +412,9 @@ class LiveAnalyzer:
                 peaks = [x["peak"] for x in h[-3:]]
                 weak = self._drop_ref_energy is not None and energy < self._drop_ref_energy - 4
                 if weak or np.mean(peaks) < max(self.peak_ref - 0.45, self._pre_drop_low + 0.2):
-                    prev, start, offset, _ = self._pre_drop
+                    prev, start, offset, _, prev_db_score = self._pre_drop
                     self.section, self.section_start_beat, self.downbeat_offset = prev, start, offset
+                    self._db_score = prev_db_score
                     self.section_index += 1
                     self._cooldown_until = self.beat_pos + 16  # don't cry wolf again right away
                 else:

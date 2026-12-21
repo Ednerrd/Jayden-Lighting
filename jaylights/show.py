@@ -110,7 +110,7 @@ class ShowEngine:
         rot = DROP_ROTATION[self.genre]
         return rot[int(section_beats // 32) % len(rot)]
 
-    def render(self, st: MusicState, ctl: Controls) -> list[FixtureState]:
+    def render(self, st: MusicState, ctl: Controls, dt: float | None = None) -> list[FixtureState]:
         if st.section_index != self.section_index:
             self.section_index = st.section_index
             if st.section != BUILD:  # builds keep the previous colours and drain them to white
@@ -124,7 +124,7 @@ class ShowEngine:
         }.get(st.section, self._groove)
         for f, fs in zip(self.fixtures, out):
             look(st, f, fs)
-        return self._post(st, ctl, out)
+        return self._post(st, ctl, out, dt)
 
     # ------------------------------------------------------------------
     def _move(self, f: Fixture, fs: FixtureState, dpan: float, dtilt: float):
@@ -405,10 +405,14 @@ class ShowEngine:
             fs.intensity = 0.6 * (1.0 - st.beat_in_bar / 0.15) if st.beat_in_bar < 0.15 else 0.0
 
     # ------------------------------------------------------------------
-    def _post(self, st: MusicState, ctl: Controls, out: list[FixtureState]) -> list[FixtureState]:
+    def _post(self, st: MusicState, ctl: Controls, out: list[FixtureState],
+              dt: float | None = None) -> list[FixtureState]:
         smooth_move = 0.08 if st.section == BREAKDOWN else 0.3
         if st.section == DROP and st.section_beats < 1.0:
             smooth_move = 0.55    # the drop impact snaps the movers round to the crowd
+        if dt is not None:
+            dt_clamped = max(0.0, min(0.2, dt))
+            smooth_move = 1.0 - (1.0 - smooth_move) ** (dt_clamped * 30.0)
         for f, fs, sm in zip(self.fixtures, out, self._smooth):
             # movement: scale by the movement control, then smooth (saves the motors)
             fs.pan = f.pan_center + (fs.pan - f.pan_center) * ctl.movement
