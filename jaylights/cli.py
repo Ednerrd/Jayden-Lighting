@@ -140,21 +140,32 @@ def cmd_init_rig(args):
 def cmd_test_rig(args):
     """Flash each fixture in turn so you can check the patch."""
     from .dmx import build_universes, make_output
-    from .fixtures import MOVER, FixtureState
+    from .fixtures import BLINDER, MOVER, FixtureState
 
     rig = _rig(args)
     out = make_output(rig.output)
     print(f"Output: {out.name}. Each light: white, red, green, blue (+ movers sweep). Ctrl+C to stop.")
+    for w in rig.warnings:
+        print(f"  ! {w}")
+    level = max(0.0, min(1.0, rig.master))   # [safety] counts here too
+    if level < 1:
+        print(f"  (at {level:.0%} brightness: master in [safety])")
+    lights = []
+    for f in rig.fixtures:
+        if f.kind == BLINDER and not rig.blinders_enabled:
+            print(f"  -- skipping {f.name}: blinders are off in [safety]")
+        else:
+            lights.append(f)
     try:
-        while True:
-            for f in rig.fixtures:
+        while lights:
+            for f in lights:
                 print(f"  -> {f.name:<16} {f.profile.name:<18} addr {f.address}" + (f" uni {f.universe}" if f.universe else ""))
                 for color, dur in (((1, 1, 1), 1.0), ((1, 0, 0), 0.6), ((0, 1, 0), 0.6), ((0, 0, 1), 0.6)):
                     t_end = time.time() + dur
                     while time.time() < t_end:
                         states = [FixtureState(intensity=0.0, pan=x.pan_center, tilt=x.tilt_center) for x in rig.fixtures]
                         s = states[rig.fixtures.index(f)]
-                        s.intensity, (s.r, s.g, s.b) = 1.0, color
+                        s.intensity, (s.r, s.g, s.b) = level, color
                         if f.kind == MOVER:
                             ph = 1 - (t_end - time.time()) / dur
                             s.pan = f.pan_center + (ph - 0.5) * 2 * f.pan_span

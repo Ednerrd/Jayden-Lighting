@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import difflib
 import tomllib
 from dataclasses import dataclass, field
 
-from .fixtures import BUILTIN_PROFILES, Fixture, profile_from_dict
+from .fixtures import BUILTIN_PROFILES, CHANNELS, KINDS, Fixture, profile_from_dict
 
 EXAMPLE_RIG = r'''# ---------------------------------------------------------------
 #  Jaylights rig file
@@ -176,6 +177,42 @@ def load_rig(path: str | None) -> Rig:
         return parse_rig(f.read().decode("utf-8"))
 
 
+RIG_KEYS = {
+    "": ("output", "safety", "fixture", "profile"),
+    "output": ("type", "port", "host", "universe", "fps"),
+    "safety": ("strobe", "max_strobe_hz", "blinders", "master"),
+}
+PROFILE_KEYS = ("kind", "channels", "strobe_range", "strobe_off", "strobe_max_hz", "color_wheel", "description")
+
+
+def _unknown(what: str, word, known) -> str:
+    close = difflib.get_close_matches(str(word).lower(), known, 1)
+    hint = f"did you mean '{close[0]}'?" if close else f"use one of: {', '.join(known)}"
+    return f"'{word}' isn't a {what} I know ({hint})"
+
+
+def _typo_warnings(d: dict, fixtures: list[Fixture]) -> list[str]:
+    """Things in rig.toml that would otherwise be ignored without a word: a misspelled setting (a [safety] one
+    matters most), light type or channel, or an address that can't exist."""
+    out = [f"rig file: {_unknown('section', k, RIG_KEYS[''])}, so it's ignored" for k in d if k not in RIG_KEYS[""]]
+    for table in ("output", "safety"):
+        out += [f"[{table}]: {_unknown('setting', k, RIG_KEYS[table])}, so it's ignored"
+                for k in d.get(table, {}) if k not in RIG_KEYS[table]]
+    for name, pd in d.get("profile", {}).items():
+        out += [f"profile {name}: {_unknown('setting', k, PROFILE_KEYS)}, so it's ignored" for k in pd if k not in PROFILE_KEYS]
+        if pd.get("kind", KINDS[0]) not in KINDS:
+            out.append(f"profile {name}: {_unknown('kind', pd['kind'], KINDS)}, so these lights will stay dark")
+        for i, ch in enumerate(pd["channels"]):
+            if "=" not in ch and ch != "-" and ch not in CHANNELS:
+                out.append(f"profile {name}: channel {i + 1}, {_unknown('channel', ch, CHANNELS)}, so it always sends 0")
+    settings = tuple(k for k in Fixture.__dataclass_fields__ if k not in ("index", "group_size", "extra"))
+    for f in fixtures:
+        out += [f"{f.name}: {_unknown('setting', k, settings)}, so it's ignored" for k in f.extra]
+        if not 1 <= f.address <= 512:
+            out.append(f"{f.name}: address {f.address} doesn't exist (DMX addresses run from 1 to 512)")
+    return out
+
+
 def parse_rig(text: str) -> Rig:
     d = tomllib.loads(text)
     profiles = dict(BUILTIN_PROFILES)
@@ -210,10 +247,12 @@ def parse_rig(text: str) -> Rig:
         for j, f in enumerate(members):
             f.index, f.group_size = j, len(members)
 
-    warnings = []
+    warnings = _typo_warnings(d, fixtures)
     used: dict[tuple[int, int], str] = {}
     for f in fixtures:
         for c in range(f.address, f.address + f.profile.footprint):
+            if f.address > 512:
+                break          # already warned about
             if c > 512:
                 warnings.append(f"{f.name}: runs past channel 512")
                 break

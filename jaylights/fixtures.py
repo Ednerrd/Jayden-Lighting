@@ -17,6 +17,10 @@ import math
 from dataclasses import dataclass, field
 
 WASH, MOVER, STROBE, DIMMER, BLINDER = "wash", "mover", "strobe", "dimmer", "blinder"
+KINDS = (WASH, MOVER, STROBE, DIMMER, BLINDER)
+# every channel token Fixture.render understands (besides "name=VALUE" and "-")
+CHANNELS = ("dimmer", "red", "green", "blue", "white", "amber", "uv", "strobe",
+            "pan", "pan_fine", "tilt", "tilt_fine", "color_wheel")
 
 # Audience blinders (2/4/8-lite warm white lamps aimed at the crowd) are white-only; the visualizer
 # shows them in this warm white whatever colour the engine hands them.
@@ -114,6 +118,9 @@ BUILTIN_PROFILES: dict[str, Profile] = {
 
 
 def profile_from_dict(name: str, d: dict) -> Profile:
+    for ch in d["channels"]:
+        if "=" in ch and not ch.split("=", 1)[1].strip().isdigit():
+            raise ValueError(f"profile {name}: channel '{ch}' needs a number from 0 to 255 after the =")
     wheel = None
     if "color_wheel" in d:
         wheel = []

@@ -85,6 +85,7 @@ def run_show(source, rig: Rig, genre: str = "auto", port: int = 8765, open_brows
                     "c": {"blackout": ctl.blackout, "strobe": ctl.strobe_enabled, "blinders": ctl.blinders, "master": ctl.master,
                           "movement": ctl.movement, "drop_style": ctl.drop_style,
                           "forced": getattr(getattr(source, "analyzer", None), "forced", None)},
+                    "problem": out.problem,
                 })
             if frame_hook:
                 frame_hook(st, states, unis)

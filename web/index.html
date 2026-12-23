@@ -73,6 +73,7 @@
   .lane .label { white-space: nowrap; }
   .track { position: relative; height: 22px; border-radius: 4px; background: var(--panel-2); cursor: pointer; overflow: hidden; }
   .track .s { position: absolute; top: 0; bottom: 0; opacity: .7; font: 700 10px/22px var(--body); color: #06060a; text-transform: uppercase; letter-spacing: .04em; padding-left: 4px; overflow: hidden; white-space: nowrap; border-right: 1px solid var(--panel-2); }
+  .track .mk { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #facc15; box-shadow: 0 0 6px #facc15; pointer-events: none; }
   .track .ph { position: absolute; top: -2px; bottom: -2px; width: 2px; background: #fff; box-shadow: 0 0 8px #fff; }
   .lanes .foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 6px 14px; color: var(--dim); font-size: 12px; margin-top: 4px; }
   .lanes .foot b { color: var(--fg); font-weight: 600; }
@@ -130,7 +131,7 @@
     </div>
     <span class="label">View</span>
     <div class="seg" id="viewSeg">
-      <button id="v-crowd" data-view="crowd" aria-pressed="true">Crowd</button>
+      <button id="v-crowd" data-view="crowd" aria-pressed="true">Front</button>
       <button id="v-stage" data-view="stage" aria-pressed="false">Side</button>
     </div>
     <label for="dropStyle" class="label">Drop style</label>
@@ -140,6 +141,13 @@
       <option value="strobe_hell">Strobe hell</option><option value="fan_blast">Fan blast</option>
       <option value="rainbow_chase">Rainbow chase</option><option value="blackout_stabs">Blackout stabs</option>
       <option value="sweep">Sweep</option><option value="half_time_heavy">Half-time heavy</option>
+      <option value="crowd_sweep">Crowd sweep</option><option value="ripple">Ripple</option><option value="color_bomb">Color bomb</option><option value="flyout">Flyout</option><option value="ballyhoo">Ballyhoo</option>
+    </select>
+    <label for="buildStyle" class="label">Build style</label>
+    <select id="buildStyle" aria-label="Build style">
+      <option value="auto">Auto (a different one each build)</option>
+      <option value="chase">Chase</option><option value="fill">Fill (outside in)</option><option value="stack">Stack (pars join bar by bar)</option>
+      <option value="split">Split (left vs right)</option><option value="unison">Unison (whole rig breathes)</option>
     </select>
   </div>
 
@@ -149,7 +157,7 @@
     <select id="genre">
       <option value="auto">Auto</option><option value="house">House</option><option value="progressive">Progressive</option>
       <option value="techno">Techno</option><option value="trance">Trance</option><option value="dubstep">Dubstep</option>
-      <option value="trap">Trap</option><option value="dnb">DnB</option>
+      <option value="trap">Trap</option><option value="dnb">DnB</option><option value="melodic">Melodic bass</option>
     </select>
     <label class="pick">Choose a track<input type="file" id="file" accept="audio/*,.mp3,.wav,.m4a,.flac,.ogg,.aac,.aiff" hidden></label>
     <div id="err" hidden></div>
@@ -179,6 +187,7 @@
     <button id="play">Pause</button>
     <button id="restart">Restart</button>
     <button id="skip">Skip to drop</button>
+    <button id="mark" title="Tap right when you hear a drop or build (or press M). Saved to Copy analysis.">Mark</button>
     <button id="report" title="Copies what the analyzer found, to paste to Claude">Copy analysis</button>
     <span class="grow"></span>
     <button id="blackout" class="danger">Blackout</button>
@@ -208,7 +217,7 @@
     </div>
   </div>
 
-  <p class="notes"><b>What you're looking at:</b> the virtual rig has 8 RGBW pars on the truss, 4 moving heads, 2 strobes and 6 floor uplights. Every light value here came out of the same code that drives real DMX. The two test tracks are synthesized (and analyzed here in the browser, like yours), so their "real structure" lane is known exactly. Your own tracks get analyzed on this device with the same code, ported from Python. <b>Pre-analyzed</b> reads the whole song first and blacks out the beat before each drop. <b>Live</b> hears it as it plays, so its colors in the bottom lane show when it figured each section out.</p>
+  <p class="notes"><b>What you're looking at:</b> the virtual rig is the max home rig: 6 MAC Auras (2 on floor stands), 8 pars on the truss and 6 floor uplights, with a small DJ booth center stage (just scenery: the only light on it comes off the CDJs and mixer). Every light value here came out of the same code that drives real DMX. The two test tracks are synthesized (and analyzed here in the browser, like yours), so their "real structure" lane is known exactly. Your own tracks get analyzed on this device with the same code, ported from Python. <b>Pre-analyzed</b> reads the whole song first and blacks out the beat before each drop. <b>Live</b> hears it as it plays, so its colors in the bottom lane show when it figured each section out.</p>
 </div>
 
 <script src="engine.js"></script>
@@ -216,12 +225,13 @@
 const SEC_COL = { intro: "#6b7cff", groove: "#22d3ee", breakdown: "#a78bfa", build: "#fbbf24", drop: "#f43f5e", outro: "#64748b" };
 const $ = id => document.getElementById(id);
 const cv = $("cv"), ctx = cv.getContext("2d");
-let meta = null, cache = {}, show = null, track = "house", mode = "pre", dropStyle = "auto";
+let meta = null, cache = {}, show = null, track = "house", mode = "pre", dropStyle = "auto", buildStyle = "auto";
 const DEMO_GENRE = { house: "house", dubstep: "dubstep", trap: "trap" };
 let audio = new Audio(), started = false, blackout = false, strobes = true;
 let W = 0, H = 0;
 
 function b64(s) { const bin = atob(s); const a = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) a[i] = bin.charCodeAt(i); return a; }
+function fmtx(t) { t = Math.max(0, t || 0); return Math.floor(t / 60) + ":" + (t % 60).toFixed(2).padStart(5, "0"); }
 function fmt(t) { t = Math.max(0, t || 0); return Math.floor(t / 60) + ":" + String(Math.floor(t % 60)).padStart(2, "0"); }
 
 function resize() {
@@ -243,7 +253,8 @@ const ANALYSIS_STEPS = { "Listening": [0.05, 0.45], "Finding the beat and the dr
 const analysisProgress = async (label, p) => { const [a, b] = ANALYSIS_STEPS[label] || [0, 1]; busy(label, a + (b - a) * p); await yieldUI(); };
 // Music states are analyzed once per track; the lights are re-rendered from them whenever the drop style changes.
 function renderShows(entry) {
-  entry.out = { pre: Jaylights.renderShow(entry.states.pre, entry.genre, dropStyle), live: Jaylights.renderShow(entry.states.live, entry.genre, dropStyle) };
+  const o = { buildStyle, rig: Jaylights.idealRig() };
+  entry.out = { pre: Jaylights.renderShow(entry.states.pre, entry.genre, dropStyle, o), live: Jaylights.renderShow(entry.states.live, entry.genre, dropStyle, o) };
 }
 async function loadTrack(key) {
   if (!cache[key]) {
@@ -254,7 +265,7 @@ async function loadTrack(key) {
       const r = await Jaylights.analyzeTrack(mono, sr, DEMO_GENRE[key], analysisProgress);
       // keep the known truth (and nominal bpm) from meta.json, take the detected lanes from this analysis
       const t = meta.tracks[key];
-      Object.assign(t, { frames: r.track.frames, detected_bpm: r.track.detected_bpm, offline_sections: r.track.offline_sections, live_sections: r.track.live_sections });
+      Object.assign(t, { frames: r.track.frames, detected_bpm: r.track.detected_bpm, offline_sections: r.track.offline_sections, live_sections: r.track.live_sections, live_bars: r.track.live_bars });
       cache[key] = { states: r.states, genre: DEMO_GENRE[key], url: URL.createObjectURL(blob), tl: r.timeline, name: key };
     } finally { $("busy").hidden = true; $("start").hidden = started; }
   }
@@ -269,6 +280,9 @@ function lane(el, secs, dur) {
     d.style.left = (s.start / dur * 100) + "%"; d.style.width = ((s.end - s.start) / dur * 100) + "%";
     d.style.background = SEC_COL[s.kind] || "#888"; d.textContent = s.kind; el.appendChild(d);
   }
+  for (const m of marks[track] || []) {
+    const k = document.createElement("div"); k.className = "mk"; k.style.left = (m / dur * 100) + "%"; el.appendChild(k);
+  }
   const ph = document.createElement("div"); ph.className = "ph"; el.appendChild(ph);
   el.onclick = e => { const r = el.getBoundingClientRect(); seek((e.clientX - r.left) / r.width * dur); };
 }
@@ -282,17 +296,38 @@ async function selectTrack(key) {
   const t = meta.tracks[key];
   $("truthRow").hidden = !t.truth;
   if (t.truth) lane($("lane-truth"), t.truth, t.duration);
-  lane($("lane-pre"), t.offline_sections, t.duration); lane($("lane-live"), t.live_sections, t.duration);
+  drawLanes();
   $("dbpm").textContent = t.detected_bpm + " BPM" + (t.truth ? " (actual " + t.bpm + ")" : "");
   show = cache[key];
   const wasPlaying = started && !audio.paused;
   audio.src = show.url; audio.currentTime = 0;
   if (wasPlaying) audio.play();
 }
+function drawLanes() {
+  const t = meta.tracks[track];
+  lane($("lane-pre"), t.offline_sections, t.duration); lane($("lane-live"), t.live_sections, t.duration);
+  const n = (marks[track] || []).length; $("mark").textContent = n ? `Mark (${n})` : "Mark";
+}
+// ---------- marks: tap when you hear a drop, saved exact to 0.01 s ----------
+const marks = {};
+function addMark() {
+  if (!started || !meta) return;
+  const t = audio.currentTime;
+  (marks[track] = marks[track] || []).push(t);
+  marks[track].sort((a, b) => a - b);
+  drawLanes();
+  $("mark").textContent = "Marked " + fmtx(t);
+  clearTimeout(addMark.tm); addMark.tm = setTimeout(() => $("mark").textContent = "Mark (" + marks[track].length + ")", 1500);
+}
+$("mark").onclick = addMark;
+document.addEventListener("keydown", e => {
+  if ((e.key === "m" || e.key === "M") && !e.repeat && !/INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName)) addMark();
+});
 function selectDropStyle(v) {
   dropStyle = v; if (show) renderShows(show);
 }
 $("dropStyle").onchange = e => selectDropStyle(e.target.value);
+$("buildStyle").onchange = e => { buildStyle = e.target.value; if (show) renderShows(show); };
 function selectMode(m) {
   mode = m; document.querySelectorAll("[data-mode]").forEach(b => b.setAttribute("aria-pressed", String(b.dataset.mode === m)));
 }
@@ -354,16 +389,17 @@ function draw() {
   const t = meta.tracks[track], nF = meta.fixtures.length;
   const fi = Math.min(t.frames - 1, Math.max(0, Math.floor(audio.currentTime * meta.fps)));
   const data = show.out[mode], fx = data.fx, st = data.st, so = fi * 13;
-  if (view === "crowd") drawCrowd(fx, fi, nF, s, started ? st[so + 5] / 255 : 0); else drawSide(fx, fi, nF, s, trussY, floorY);
+  const kick = started ? st[so + 5] / 255 : 0;
+  if (view === "crowd") drawCrowd(fx, fi, nF, s, kick); else drawSide(fx, fi, nF, s, trussY, floorY, kick);
   hud(st, so, t);
 }
 
 // ---------- crowd view: standing on the dance floor, looking at the stage ----------
 // World in metres: x left/right, y up, z toward the audience. Truss at z=0, 5 m up.
-const CAM = [0, 1.7, 12];
+const CAM = [0, 1.35, 12];   // a bit above standing-crowd chest height, looking at the stage
 function project(p) {
   const f = W * 0.9, dz = Math.max(0.6, CAM[2] - p[2]);
-  return [W / 2 + (p[0] - CAM[0]) * f / dz, H * 0.6 - (p[1] - CAM[1]) * f / dz, f / dz];
+  return [W / 2 + (p[0] - CAM[0]) * f / dz, H * 0.64 - (p[1] - CAM[1]) * f / dz, f / dz];
 }
 // a beam as a 3D cone from p along unit dir d, drawn as a projected quad
 function beam3(p, d, len, spread, c, a) {
@@ -396,6 +432,67 @@ function flare(x, y, r, c, a) {
   ctx.fillStyle = g; ctx.fillRect(x - r * 2.2, y - Math.max(1, r * 0.03), r * 4.4, Math.max(2, r * 0.06));
 }
 const WARM = [255, 214, 150];
+// the CDJ jog rings take the most saturated lit color in the room (averaging teal + magenta just makes mud)
+function moodColor(m) { return m[3] > 2 ? [m[0], m[1], m[2]] : [90, 80, 160]; }
+function poly(pts, fill) { ctx.fillStyle = fill; ctx.beginPath(); pts.forEach((p, i) => { const q = project(p); i ? ctx.lineTo(q[0], q[1]) : ctx.moveTo(q[0], q[1]); }); ctx.closePath(); ctx.fill(); }
+// ---------- small DJ booth, center stage in front of the truss (visual only: no DMX fixtures) ----------
+// Table 1.8 m wide, 1.0 m tall, front face at z = 0.9. The DJ stands still behind it. The only light on the booth
+// comes off the gear: two CDJ screens + jog rings (the jog rings take the room colour) and the mixer's level meters.
+function drawBooth3D(c, kick, s) {
+  ctx.globalCompositeOperation = "source-over";
+  const L = -0.9, R = 0.9, T = 1.0, zf = 0.9, zb = 0.3, ink = "#06060b";
+  // DJ: body, head with headphones, both hands down on the gear
+  poly([[-0.28, T, 0], [0.28, T, 0], [0.24, 1.5, 0], [-0.24, 1.5, 0]], ink);
+  const hd = project([0, 1.68, 0]);
+  ctx.fillStyle = ink; ctx.beginPath(); ctx.ellipse(hd[0], hd[1], 0.12 * hd[2], 0.15 * hd[2], 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = "#16161f"; ctx.lineWidth = Math.max(1.5, 0.035 * hd[2]);
+  ctx.beginPath(); ctx.arc(hd[0], hd[1], 0.14 * hd[2], Math.PI * 1.05, Math.PI * 1.95); ctx.stroke();
+  for (const sx of [-1, 1]) poly([[sx * 0.22, 1.45, 0], [sx * 0.2, T + 0.04, 0.5], [sx * 0.3, T + 0.04, 0.5], [sx * 0.3, 1.4, 0]], ink);
+  // table top, CDJs and mixer
+  poly([[L, T, zb], [R, T, zb], [R, T, zf], [L, T, zf]], "#101018");
+  const cdj = [];
+  for (const dx of [-0.55, 0.55]) {
+    poly([[dx - 0.17, T + 0.1, 0.38], [dx + 0.17, T + 0.1, 0.38], [dx + 0.17, T + 0.03, 0.82], [dx - 0.17, T + 0.03, 0.82]], "#17171f");  // top slopes up to the back
+    cdj.push(dx);
+  }
+  poly([[-0.2, T, 0.4], [0.2, T, 0.4], [0.2, T + 0.05, 0.82], [-0.2, T + 0.05, 0.82]], "#1b1c27");
+  ctx.globalCompositeOperation = "lighter";
+  for (const dx of cdj) {
+    // screen (cool white-blue) near the back of the player, jog ring nearer the front
+    poly([[dx - 0.12, T + 0.11, 0.42], [dx + 0.12, T + 0.11, 0.42], [dx + 0.12, T + 0.09, 0.5], [dx - 0.12, T + 0.09, 0.5]], "rgba(150,190,255,0.9)");
+    const sc = project([dx, T + 0.1, 0.46]); glow(sc[0], sc[1], 0.35 * sc[2], [130, 170, 255], 0.25);
+    const q = project([dx, T + 0.06, 0.66]);
+    ctx.strokeStyle = rgba(c, 0.9); ctx.lineWidth = Math.max(1.2, 0.014 * q[2]);
+    ctx.beginPath(); ctx.ellipse(q[0], q[1], 0.11 * q[2], 0.028 * q[2], 0, 0, Math.PI * 2); ctx.stroke();
+    glow(q[0], q[1], 0.25 * q[2], c, 0.2);
+  }
+  for (let k = 0; k < 4; k++) {  // mixer channel meters
+    const lvl = 0.25 + 0.75 * kick * (0.7 + 0.3 * Math.sin(k * 2.1));
+    const a = project([-0.12 + k * 0.08, T + 0.055, 0.75]), b = project([-0.12 + k * 0.08, T + 0.055, 0.75 - 0.25 * lvl]);
+    ctx.strokeStyle = rgba(k % 3 ? [80, 255, 140] : [255, 90, 70], 0.9); ctx.lineWidth = Math.max(1, 0.018 * a[2]);
+    ctx.beginPath(); ctx.moveTo(a[0], a[1]); ctx.lineTo(b[0], b[1]); ctx.stroke();
+  }
+  // the gear's spill lights the DJ from below a little
+  const up = project([0, T + 0.3, 0.3]); glow(up[0], up[1], 0.55 * up[2], [140, 170, 255], 0.1);
+  // plain front face, no lights on it
+  ctx.globalCompositeOperation = "source-over";
+  poly([[L, 0, zf], [R, 0, zf], [R, T, zf], [L, T, zf]], "#0b0b12");
+}
+function drawBoothSide(c, kick, s, floorY) {
+  ctx.globalCompositeOperation = "source-over";
+  const x = W * 0.5, w = 96 * s, h = 52 * s, top = floorY - h;
+  ctx.fillStyle = "#06060b";  // DJ behind the table
+  ctx.fillRect(x - 13 * s, top - 34 * s, 26 * s, 34 * s);
+  ctx.beginPath(); ctx.arc(x, top - 44 * s, 10 * s, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = "#1d1e2a"; ctx.fillRect(x - w / 2 - 4 * s, top - 5 * s, w + 8 * s, 6 * s);   // table top
+  ctx.fillStyle = "#17171f";                                                                    // CDJs + mixer
+  for (const dx of [-30, 0, 30]) ctx.fillRect(x + dx * s - 12 * s, top - 9 * s, 24 * s, 4 * s);
+  ctx.fillStyle = "#0b0b12"; ctx.fillRect(x - w / 2, top + 1, w, h - 1);                         // plain front face
+  ctx.globalCompositeOperation = "lighter";                                                     // gear light spilling up
+  for (const dx of [-30, 30]) { ctx.fillStyle = "rgba(150,190,255,0.8)"; ctx.fillRect(x + dx * s - 8 * s, top - 10 * s, 16 * s, 1.5 * s); glow(x + dx * s, top - 10 * s, 18 * s, [130, 170, 255], 0.18); }
+  glow(x, top - 10 * s, 14 * s, c, 0.15);
+  ctx.globalCompositeOperation = "source-over";
+}
 function drawCrowd(fx, fi, nF, s, kick) {
   ctx.globalCompositeOperation = "source-over";
   const bg = ctx.createLinearGradient(0, 0, 0, H); bg.addColorStop(0, "#030308"); bg.addColorStop(1, "#0b0b14");
@@ -408,7 +505,7 @@ function drawCrowd(fx, fi, nF, s, kick) {
   for (const sx of [-5.4, 5.4]) { const a = project([sx, 5, 0]), b = project([sx, 0, 0]); ctx.fillRect(a[0] - 3 * s, a[1], 6 * s, b[1] - a[1]); }
 
   ctx.globalCompositeOperation = "lighter";
-  let flash = 0, warm = 0, haze = 0;
+  let flash = 0, warm = 0, haze = 0; const mood = [0, 0, 0, 0];
   meta.fixtures.forEach((f, i) => {
     const o = (fi * nF + i) * 6;
     let a = blackout || !started ? 0 : fx[o] / 255;
@@ -417,10 +514,11 @@ function drawCrowd(fx, fi, nF, s, kick) {
     const floor = f.y > 0.5, X = (f.x - 0.5) * 10;
     const p = floor ? [X, 0.25, -0.5] : [X, 4.85, 0];
     haze += a;
+    if (f.kind !== "strobe" && f.kind !== "blinder") { const sat = a * (Math.max(...c) - Math.min(...c) + 40); if (sat > mood[3]) { mood[0] = c[0]; mood[1] = c[1]; mood[2] = c[2]; mood[3] = sat; } }
     if (f.kind === "mover") {
       // tilt toward the crowd is +, so beams swing out over the floor at us; pan swings sideways
       const th = (tilt - 0.5) * 6, ph = (pan - 0.5) * 9;
-      const d = [Math.sin(ph) * Math.sin(th), -Math.cos(th), Math.cos(ph) * Math.sin(th)];
+      const d = [Math.sin(ph) * Math.sin(th), (floor ? 1 : -1) * Math.cos(th), Math.cos(ph) * Math.sin(th)];   // floor stands aim up
       const n = Math.hypot(...d); d[0] /= n; d[1] /= n; d[2] /= n;
       if (a > 0.01) {
         const len = reach(p, d, 16), e = beam3(p, d, len, 0.05, c, 0.5 * a);
@@ -449,41 +547,28 @@ function drawCrowd(fx, fi, nF, s, kick) {
       const P = project(p); glow(P[0], P[1], 13 * s, c, 0.95 * a + 0.04);
     }
   });
-  // haze in the air + blinder / strobe wash over the crowd
+  drawBooth3D(moodColor(mood), kick, s);
+  // haze in the air + blinder / strobe wash over the room
   ctx.fillStyle = `rgba(160,170,255,${Math.min(0.06, haze * 0.004)})`; ctx.fillRect(0, 0, W, H);
   if (warm > 0.05 && !blackout) { ctx.fillStyle = `rgba(255,214,150,${0.22 * warm})`; ctx.fillRect(0, 0, W, H); }
   if (flash > 0.05 && strobes && !blackout) { ctx.fillStyle = `rgba(255,255,255,${0.1 * flash})`; ctx.fillRect(0, 0, W, H); }
-  // silhouettes of the crowd in front of us
-  ctx.globalCompositeOperation = "source-over";
-  // (heads bob on the kick; a few hands go up when it's loud)
-  ctx.fillStyle = "#020205";
-  for (let k = 0; k < 16; k++) {
-    const r = (19 + 6 * Math.sin(k * 1.7)) * s, bob = kick * (3 + 3 * Math.abs(Math.sin(k * 2.3))) * s;
-    const hx = (k + 0.5) / 16 * W + Math.sin(k * 7.3) * 14 * s, hy = H * (0.9 + 0.035 * Math.sin(k * 3.1)) - bob;
-    ctx.beginPath(); ctx.ellipse(hx, hy, r * 0.82, r, 0, 0, Math.PI * 2); ctx.fill();               // head
-    ctx.beginPath(); ctx.ellipse(hx, hy + r * 2.6, r * 2.1, r * 1.7, 0, Math.PI, 0); ctx.fill();    // shoulders
-    ctx.fillRect(hx - r * 2.1, hy + r * 2.55, r * 4.2, H);
-    if (k % 5 === 2 && kick > 0.35) {                                                                // hands up
-      ctx.save(); ctx.translate(hx + r * 1.4, hy + r * 1.2); ctx.rotate(-0.35);
-      ctx.fillRect(-r * 0.22, -r * 2.6, r * 0.44, r * 2.6); ctx.beginPath(); ctx.arc(0, -r * 2.7, r * 0.35, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    }
-  }
 }
 
 // ---------- side view (the original) ----------
-function drawSide(fx, fi, nF, s, trussY, floorY) {
+function drawSide(fx, fi, nF, s, trussY, floorY, kick) {
   ctx.globalCompositeOperation = "lighter";
-  let flash = 0;
+  let flash = 0; const mood = [0, 0, 0, 0];
   meta.fixtures.forEach((f, i) => {
     const o = (fi * nF + i) * 6;
     let a = blackout || !started ? 0 : fx[o] / 255;
     if (f.kind === "strobe" && !strobes) a *= 0.25;
     const c = [fx[o + 1], fx[o + 2], fx[o + 3]], pan = fx[o + 4] / 255, tilt = fx[o + 5] / 255;
     const x = W * (0.05 + 0.9 * f.x), floor = f.y > 0.5, y = floor ? floorY - 5 : trussY + 4;
+    if (f.kind !== "strobe" && f.kind !== "blinder") { const sat = a * (Math.max(...c) - Math.min(...c) + 40); if (sat > mood[3]) { mood[0] = c[0]; mood[1] = c[1]; mood[2] = c[2]; mood[3] = sat; } }
     if (f.kind === "mover") {
-      const ang = Math.max(-1.35, Math.min(1.35, (pan - 0.5) * 7 + (tilt - 0.5) * 2.5 * (i % 2 ? 1 : -1)));
+      let ang = Math.max(-1.35, Math.min(1.35, (pan - 0.5) * 7 + (tilt - 0.5) * 2.5 * (i % 2 ? 1 : -1)));
       const len = (floorY - trussY) / Math.max(0.35, Math.cos(ang));
+      if (floor) ang = Math.PI - ang;   // floor stands aim up
       if (a > 0.01) { const [ex, ey] = beam(x, y, ang, len, 3 * s, 26 * s, c, 0.55 * a); if (ey >= floorY - 2) glow(ex, floorY, 50 * s, c, 0.35 * a); }
       glow(x, y, 14 * s, c, 0.9 * a + 0.05);
       ctx.globalCompositeOperation = "source-over"; ctx.fillStyle = "#2b2d3c"; ctx.fillRect(x - 9 * s, y - 12 * s, 18 * s, 10 * s); ctx.globalCompositeOperation = "lighter";
@@ -502,6 +587,7 @@ function drawSide(fx, fi, nF, s, trussY, floorY) {
       glow(x, y, 16 * s, c, 0.95 * a + 0.04);
     }
   });
+  drawBoothSide(moodColor(mood), kick, s, floorY);
   if (flash > 0.05 && strobes && !blackout) { ctx.fillStyle = `rgba(255,255,255,${0.1 * flash})`; ctx.fillRect(0, 0, W, H); }
   ctx.globalCompositeOperation = "source-over";
 }
@@ -526,12 +612,37 @@ function hud(st, so, t) {
 function reportText() {
   const t = meta.tracks[track], c = cache[track], tl = c && c.tl;
   const L = [`JAYLIGHTS ANALYSIS v1 | ${c && c.name ? c.name : track} | genre ${c ? c.genre : "?"} | ${t.duration.toFixed(1)} s | bpm ${t.detected_bpm}`];
-  L.push("pre: " + t.offline_sections.map(x => `${x.kind}@${fmt(x.start)}`).join(" "));
-  L.push("live: " + t.live_sections.map(x => `${x.kind}@${fmt(x.start)}`).join(" "));
+  L.push("pre: " + t.offline_sections.map(x => `${x.kind}@${fmtx(x.start)}`).join(" "));
+  L.push("live: " + t.live_sections.map(x => `${x.kind}@${fmtx(x.start)}`).join(" "));
+  // marks: when Edward tapped Mark, and how far the nearest pre-analyzed section start is (+ = detected later)
+  const mk = marks[track] || [];
+  if (mk.length && t.offline_sections.length) L.push("marks: " + mk.map(m => {
+    const near = t.offline_sections.reduce((b, x) => Math.abs(x.start - m) < Math.abs(b.start - m) ? x : b);
+    const d = near.start - m;
+    return `${fmtx(m)} (${near.kind} ${d >= 0 ? "+" : ""}${d.toFixed(2)} s)`;
+  }).join(" "));
   if (tl && tl.bars) {
     L.push(`downbeat ${tl.phase} | first bar ${tl.bars.start[0].toFixed(2)} s | bar ${(240 / tl.bpm).toFixed(3)} s`);
     for (const k of ["kick", "low", "energy", "high", "tension", "density"])
       L.push(k + ": " + tl.bars[k].map(v => Math.round(v * 100)).join(","));
+  }
+  // beat level (offline): energy / sub / high per beat, x100, normalised like the bar features. beat k is at
+  // beat_t0 + k * 60 / bpm (the beats are a rigid grid unless the tempo moves)
+  if (tl && tl.beatFeat && tl.beats.length) {
+    L.push(`beat_t0: ${tl.beats[0].toFixed(3)} | beats ${tl.beats.length} | beat ${(60 / tl.bpm).toFixed(4)} s`);
+    for (const k of ["energy", "low", "high"]) L.push("beat_" + k + ": " + tl.beatFeat[k].map(v => Math.round(v * 100)).join(","));
+  }
+  // what the LIVE analyzer saw, one entry per bar it heard (its own bar grid, so the bars don't line up with the
+  // offline ones above): its six causal features x100, the section it called (I intro, G groove, K breakdown,
+  // B build, D drop, O outro), whether the beat tracker was locked, and the time (s) the bar ended
+  const lb = t.live_bars;
+  if (lb && lb.length) {
+    const LETTER = { intro: "I", groove: "G", breakdown: "K", build: "B", drop: "D", outro: "O" };
+    L.push("live_key: I intro, G groove, K breakdown, B build, D drop, O outro | one entry per live bar, x100");
+    for (const k of ["kick", "low", "energy", "high", "tension", "density"]) L.push("live_" + k + ": " + lb.map(b => Math.round(b[k] * 100)).join(","));
+    L.push("live_sec: " + lb.map(b => LETTER[b.section] || "?").join(","));
+    L.push("live_lock: " + lb.map(b => (b.locked ? 1 : 0)).join(","));
+    L.push("live_t: " + lb.map(b => b.t.toFixed(1)).join(","));
   }
   return L.join("\n");
 }
@@ -582,6 +693,7 @@ document.addEventListener("drop", e => { const f = e.dataTransfer && e.dataTrans
 
 (async () => {
   meta = await fetch("meta.json").then(r => r.json());
+  meta.fixtures = Jaylights.idealRig().map(f => ({ name: f.name, kind: f.kind, x: f.x, y: f.y, group: f.group }));   // show the ideal rig
   requestAnimationFrame(draw);
   await selectTrack("house");
 })();
