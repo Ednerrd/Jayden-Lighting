@@ -155,6 +155,14 @@ window.addEventListener("keydown", e => {
 
 function fmt(t) { t = Math.max(0, t); const m = Math.floor(t / 60), s = Math.floor(t % 60); return m + ":" + String(s).padStart(2, "0"); }
 
+// rig file warnings, plus anything wrong with the DMX output right now (dongle unplugged, network down)
+let problem = null;
+function showWarnings() {
+  const all = (problem ? [problem] : []).concat(info.warnings || []);
+  $("warn").style.display = all.length ? "block" : "none";
+  $("warn").textContent = all.length ? "⚠ " + all.join(" · ") : "";
+}
+
 async function init() {
   info = await (await fetch("/info")).json();
   for (const n of info.drop_styles || []) { const o = document.createElement("option"); o.value = n; o.textContent = n.replace(/_/g, " "); $("s-drop").appendChild(o); }
@@ -162,7 +170,7 @@ async function init() {
   $("mode").classList.toggle("live", info.mode === "live");
   $("title").textContent = info.title || "";
   $(info.mode === "live" ? "livectl" : "filectl").style.display = "inline-flex";
-  if (info.warnings && info.warnings.length) { $("warn").style.display = "block"; $("warn").textContent = "⚠ " + info.warnings.join(" · "); }
+  showWarnings();
   if (info.mode === "file") {
     const tl = $("timeline"); tl.style.display = "block";
     for (const s of info.sections) {
@@ -176,7 +184,10 @@ async function init() {
   }
   resize();
   const es = new EventSource("/events");
-  es.onmessage = ev => { frame = JSON.parse(ev.data); };
+  es.onmessage = ev => {
+    frame = JSON.parse(ev.data);
+    if ((frame.problem || null) !== problem) { problem = frame.problem || null; showWarnings(); }
+  };
   requestAnimationFrame(draw);
 }
 

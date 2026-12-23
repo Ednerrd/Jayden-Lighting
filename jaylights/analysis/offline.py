@@ -3,10 +3,13 @@ the exact musical state at any moment during playback (so drops land perfectly).
 
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import math
 import os
 from dataclasses import dataclass, field
+from importlib import resources
 
 import numpy as np
 
@@ -16,7 +19,7 @@ from .beats import (estimate_tempo, find_downbeat_phase, fit_grid, onset_envelop
 from .features import FeatureExtractor, HOP, robust_norm
 from .sections import Section, bar_features, label_sections
 
-TIMELINE_VERSION = 1
+TIMELINE_VERSION = 2
 ENV_DECIM = 4  # store energy curves at ~21 Hz
 
 
@@ -58,6 +61,7 @@ class Timeline:
     curves: dict[str, np.ndarray]  # energy, low, mid, high (0..1)
     onsets: dict[str, np.ndarray]  # kick, snare, hat times (s)
     source: str = ""
+    made_with: str = ""          # analysis settings + code this came from (see analysis_id)
     beat_feat: dict | None = field(default=None, repr=False)  # per-beat energy/low/high (0..1), not saved
     _sec_starts: np.ndarray = field(default=None, repr=False)
 
@@ -69,6 +73,7 @@ class Timeline:
         return {
             "version": TIMELINE_VERSION,
             "source": self.source,
+            "made_with": self.made_with,
             "duration": round(self.duration, 3),
             "bpm": round(self.bpm, 3),
             "downbeat_phase": self.downbeat_phase,
@@ -94,6 +99,7 @@ class Timeline:
             downbeat_phase=d["downbeat_phase"], sections=d["sections"], env_rate=d["env_rate"],
             curves={k: np.array(v) for k, v in d["curves"].items()},
             onsets={k: np.array(v) for k, v in d["onsets"].items()}, source=d.get("source", ""),
+            made_with=d.get("made_with", ""),
         )
 
     # ---------- lookup ----------
@@ -316,15 +322,36 @@ def cache_path(path: str) -> str:
     return path + ".jaylights.json"
 
 
+@functools.lru_cache(maxsize=1)
+def _code_id() -> str:
+    """Fingerprint of the analysis code, so saved results go stale by themselves when the analysis changes."""
+    h = hashlib.sha256()
+    files = [f for f in resources.files(__package__).iterdir() if f.name.endswith(".py")]
+    for f in sorted(files, key=lambda f: f.name):
+        h.update(f.name.encode() + b"\0" + f.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def analysis_id(bpm_range) -> str:
+    lo, hi = bpm_range
+    return f"{float(lo):g}-{float(hi):g} bpm, code {_code_id()}"
+
+
 def analyze_file(path: str, bpm_range=(90.0, 190.0), use_cache=True) -> Timeline:
+    """Analyze a track, reusing the result saved next to it if it was made with the same tempo range (--genre) and
+    the same analysis code."""
     cp = cache_path(path)
+    made_with = analysis_id(bpm_range)
     if use_cache and os.path.exists(cp) and os.path.getmtime(cp) >= os.path.getmtime(path):
         try:
-            return Timeline.load(cp)
+            tl = Timeline.load(cp)
+            if tl.made_with == made_with:
+                return tl
         except (ValueError, KeyError, json.JSONDecodeError):
             pass
     audio, sr = load_audio(path)
     tl = analyze_audio(audio, sr, bpm_range, source=path)
+    tl.made_with = made_with
     try:
         tl.save(cp)
     except OSError:

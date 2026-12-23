@@ -113,6 +113,13 @@ INTRO_LEVEL = 0.35    # intro sits around 20-30% so the show has headroom (Gemin
 DROP1_CAP = 0.85      # the first drop of a song holds back: pars/movers capped, dedicated strobes saved for drop 2+
 GROOVE_LOOKS = ("pulse", "wave", "ping_pong", "center_out")
 LOOK_BEATS = 64
+# strobes off: the whole rig shares one flash clock (_calm_flashes), so nothing in the room flashes faster than this
+CALM_HZ = 2.0
+CALM_JUMP = 0.1       # a rise in brightness bigger than this counts as a flash
+CALM_RISE = 0.05      # between flashes a light may only creep up this much per second...
+CALM_WINDOW = 0.03    # lights that jump this close together (s) count as one flash
+CALM_ATTACK = 0.1     # how long (s) after that a flash may keep getting brighter
+CALM_FADE = 0.5       # ...and a colour channel may only change this much per second
 LEVEL_BEATS = 1.0   # time constant (beats) of the smoothed loudness envelope
 DRIVE_BEATS = 2.0   # ...and of the kick drive (how steady the kick is): a kick that stops fades out over ~2 beats
 
@@ -151,6 +158,11 @@ class ShowEngine:
         self._style = "pump"
         self._hz_cap = 10.0
         self._strobes_on = True
+        self._clock = 0.0       # show time (s), for the strobes-off flash clock
+        self._next_flash = 0.0  # no new flash before this
+        self._flash_until = -1.0
+        self._lit = [False] * len(fixtures)
+        self._shown = [(0.0, 0.0, WHITE) for _ in fixtures]   # per light: (wanted brightness, shown brightness, shown colour)
         self._level = 0.0     # smoothed loudness 0..1
         self._drive = 0.0     # smoothed kick strength 0..1 (1 = steady four-on-the-floor)
         self._last_beat = None
@@ -194,7 +206,8 @@ class ShowEngine:
                 self._drop_n += 1
             if st.section != BUILD:  # builds keep the previous colours and drain them to white
                 self._pick_palette(st.section)
-        self._hz_cap = ctl.max_strobe_hz if ctl.strobe_enabled else 2.0   # wash flashing obeys the strobe safety too
+        # wash flashing obeys the strobe safety too
+        self._hz_cap = max(0.5, ctl.max_strobe_hz if ctl.strobe_enabled else min(CALM_HZ, ctl.max_strobe_hz))
         self._strobes_on = ctl.strobe_enabled
         self._follow(st)
         if st.section == DROP:
@@ -454,10 +467,10 @@ class ShowEngine:
     # ---- drop styles. Each handles every fixture kind, so any rig subset looks good:
     #      washes/dimmers carry the look on their own, movers and strobes add to it.
     def _flash_div(self, st: MusicState, want: float) -> float:
-        """Largest flash subdivision <= want that stays under the strobe-rate cap."""
+        """Largest flash subdivision <= want that stays under the strobe-rate cap (below 1 = every 2+ beats)."""
         d = want
-        while d > 1 and st.bpm / 60 * d > self._hz_cap:
-            d //= 2
+        while d > 0.125 and st.bpm / 60 * d > self._hz_cap:
+            d /= 2
         return d
 
     def _d_pump(self, st, f, fs):
@@ -709,6 +722,40 @@ class ShowEngine:
             fs.intensity = self.strobe_amt if st.beat_in_bar < 0.15 else 0.0
 
     # ------------------------------------------------------------------
+    def _calm_flashes(self, st: MusicState, out: list[FixtureState], dt: float | None):
+        """Strobes off = nothing flashes faster than CALM_HZ, whatever the look, the kick or a snare roll asks for.
+        All lights share one clock: a flash (a jump up in brightness) may only start once 1 / CALM_HZ s (plus a
+        frame or two of slack, so timing jitter can't squeeze in an extra one) has passed since the last one, and
+        lights that jump together flash together. Hits in between are skipped rather than delayed, so what does
+        flash is still on the beat. Fades down always go through. Does nothing with strobes on."""
+        step = 1 / 30 if dt is None else max(0.0, dt)
+        self._clock += step
+        gap = 1 / self._hz_cap + 1.5 * CALM_WINDOW
+        want = [min(1.0, max(0.0, fs.intensity)) for fs in out]
+        if self._strobes_on or self._first:
+            self._shown = [(w, w, (fs.r, fs.g, fs.b)) for w, fs in zip(want, out)]
+            self._next_flash = self._clock + gap if self._first else 0.0
+            self._flash_until = -1.0
+            return
+        jumps = [w >= was - 0.002 and w > shown + CALM_JUMP for w, (was, shown, _) in zip(want, self._shown)]
+        # keep the clock free for a drop we know is coming, so its impact always lands
+        drop_soon = (st.next_section == DROP and st.beats_to_next is not None
+                     and st.beats_to_next * 60 / max(1.0, st.bpm) < gap)
+        if any(jumps) and self._clock >= self._next_flash - 1e-9 and not drop_soon:
+            self._next_flash = self._clock + gap
+            self._flash_until = self._clock + CALM_WINDOW
+            self._lit = [False] * len(out)
+        window = self._clock <= self._flash_until
+        rising = self._clock <= self._flash_until + CALM_ATTACK
+        for i, (fs, w, jump) in enumerate(zip(out, want, jumps)):
+            was, shown, col = self._shown[i]
+            self._lit[i] = rising and ((self._lit[i] and w >= was) or (window and jump))   # still on the way up
+            fs.intensity = w if self._lit[i] or w <= shown else min(w, shown + CALM_RISE * step)
+            if not window:
+                m = CALM_FADE * step
+                fs.set_color(tuple(c + min(m, max(-m, x - c)) for c, x in zip(col, (fs.r, fs.g, fs.b))))
+            self._shown[i] = (w, fs.intensity, (fs.r, fs.g, fs.b))
+
     def _post(self, st: MusicState, ctl: Controls, out: list[FixtureState],
               dt: float | None = None) -> list[FixtureState]:
         smooth_move = 0.08 if st.section == BREAKDOWN else 0.3
@@ -717,6 +764,12 @@ class ShowEngine:
         if dt is not None:
             dt_clamped = max(0.0, min(0.2, dt))
             smooth_move = 1.0 - (1.0 - smooth_move) ** (dt_clamped * 30.0)
+        if not ctl.strobe_enabled:
+            for f, fs in zip(self.fixtures, out):
+                fs.strobe_hz = 0.0
+                if f.kind == STROBE:
+                    fs.intensity *= 0.3
+        self._calm_flashes(st, out, dt)
         for f, fs, sm in zip(self.fixtures, out, self._smooth):
             # movement: scale by the movement control, then smooth (saves the motors)
             fs.pan = f.pan_center + (fs.pan - f.pan_center) * ctl.movement
@@ -728,10 +781,6 @@ class ShowEngine:
             fs.pan = min(1.0, max(0.0, sm.pan))
             fs.tilt = min(1.0, max(0.0, sm.tilt))
             # safety + master
-            if not ctl.strobe_enabled:
-                fs.strobe_hz = 0.0
-                if f.kind == STROBE:
-                    fs.intensity *= 0.3
             fs.strobe_hz = min(fs.strobe_hz, ctl.max_strobe_hz)
             if f.kind == BLINDER:
                 fs.set_color(BLINDER_COLOR)

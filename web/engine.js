@@ -1208,12 +1208,15 @@
   }
   const BUILD_LOOKS = ["chase", "fill", "stack", "split", "unison"], BUILD_WHITE = 0.55, BUILD2_WHITE = 0.7;   // see show.py
   const STAGE1_TOP = 0.74;   // builds ramp up to here (16th-note chase, ~65% white) until stage 2 jumps past it
+  // strobes off: see show.py for what each one means
+  const CALM_HZ = 2, CALM_JUMP = 0.1, CALM_RISE = 0.05, CALM_WINDOW = 0.03, CALM_ATTACK = 0.1, CALM_FADE = 0.5;
   class ShowEngine {
     constructor(fixtures, genre = "auto", seed = 1) {
       this.fx = fixtures; this.genre = GENRES[genre] ? genre : "auto"; const g = GENRES[this.genre]; this.style = "pump"; this.hzCap = 10; this.strobesOn = true;
       [, this.dropPal, this.calmPal, this.strobeAmt, this.snareAmt] = g;
       let s = seed >>> 0; this.rand = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
       this.secIdx = -1; this.palette = [hsv(0), hsv(240)]; this.smooth = fixtures.map(() => ({ pan: 0.5, tilt: 0.5 })); this.first = true;
+      this.clock = 0; this.nextFlash = 0; this.flashUntil = -1; this.lit = fixtures.map(() => false); this.shown = fixtures.map(() => [0, 0, WHITE]);
       this.level = 0; this.drive = 0; this.lastBeat = null; this.songHue = null; this.dropN = 0; this.buildLook = BUILD_LOOKS[0];
     }
     // colour lock: every palette in a song is built from the song's one base hue (show.py _pick_palette)
@@ -1230,7 +1233,7 @@
       return style;
     }
     render(st, ctl, dt = null) {
-      this.hzCap = ctl.strobeEnabled === false ? 2 : ctl.maxStrobe;   // wash flashing obeys the strobe safety too
+      this.hzCap = Math.max(0.5, ctl.strobeEnabled === false ? Math.min(CALM_HZ, ctl.maxStrobe) : ctl.maxStrobe);   // wash flashing obeys the strobe safety too
       this.strobesOn = ctl.strobeEnabled !== false;
       if (st.section_index !== this.secIdx) {
         if (st.section_index < this.secIdx) { this.songHue = null; this.dropN = 0; }   // a new song
@@ -1368,7 +1371,7 @@
       if (this.dropN === 1 && this.styleAuto) o.i *= f.kind === "strobe" ? 0 : DROP1_CAP;   // first drop: headroom, strobes saved for drop 2+
     }
     // ---- drop styles (mirror show.py exactly). Each handles every fixture kind so any rig subset looks good.
-    flashDiv(st, want) { let d = want; while (d > 1 && st.bpm / 60 * d > this.hzCap) d = Math.floor(d / 2); return d; }
+    flashDiv(st, want) { let d = want; while (d > 0.125 && st.bpm / 60 * d > this.hzCap) d /= 2; return d; }   // below 1 = every 2+ beats
     d_pump(st, f, o) {
       const A = this.palette[0], B = this.palette[this.palette.length - 1], bi = Math.floor(st.beat), k = st.kick;
       if (f.kind === "wash") { o.c = mod(bi + f.index, 2) === 0 ? A : B; o.i = Math.max(0.15 + 0.85 * k, st.snare * this.snareAmt * 0.9); }
@@ -1471,6 +1474,28 @@
       else if (f.kind === "mover") { o.c = f.index % 2 ? B : A; o.i = 0.6 + 0.4 * k; const t = st.beat / 8 + f.index * 0.125; this.move(f, o, Math.sin(2 * Math.PI * t) * 0.9, 0.2 * Math.sin(4 * Math.PI * t) - 0.2); }
       else if (f.kind === "strobe") { o.c = WHITE; o.i = st.beat_in_bar < 0.15 ? this.strobeAmt : 0; }
     }
+    // Strobes off: the whole rig shares one flash clock so nothing flashes faster than CALM_HZ (show.py _calm_flashes)
+    calmFlashes(st, out, dt) {
+      const step = dt === null ? 1 / 30 : Math.max(0, dt), gap = 1 / this.hzCap + 1.5 * CALM_WINDOW, want = out.map(o => clamp(o.i, 0, 1));
+      this.clock += step;
+      if (this.strobesOn || this.first) {
+        this.shown = out.map((o, i) => [want[i], want[i], o.c]);
+        this.nextFlash = this.first ? this.clock + gap : 0; this.flashUntil = -1; return;
+      }
+      const jumps = want.map((w, i) => w >= this.shown[i][0] - 0.002 && w > this.shown[i][1] + CALM_JUMP);
+      const dropSoon = st.next_section === DROP && st.beats_to_next !== null && st.beats_to_next !== undefined && st.beats_to_next * 60 / Math.max(1, st.bpm) < gap;
+      if (jumps.some(Boolean) && this.clock >= this.nextFlash - 1e-9 && !dropSoon) {
+        this.nextFlash = this.clock + gap; this.flashUntil = this.clock + CALM_WINDOW; this.lit = out.map(() => false);
+      }
+      const win = this.clock <= this.flashUntil, rising = this.clock <= this.flashUntil + CALM_ATTACK;
+      out.forEach((o, i) => {
+        const w = want[i], [was, shown, col] = this.shown[i];
+        this.lit[i] = rising && ((this.lit[i] && w >= was) || (win && jumps[i]));
+        o.i = this.lit[i] || w <= shown ? w : Math.min(w, shown + CALM_RISE * step);
+        if (!win) { const m = CALM_FADE * step; o.c = col.map((c, q) => c + clamp(o.c[q] - c, -m, m)); }
+        this.shown[i] = [w, o.i, o.c];
+      });
+    }
     post(st, ctl, out, dt = null) {
       let a = st.section === BREAKDOWN ? 0.08 : 0.3;
       if (st.section === DROP && st.section_beats < 1) a = 0.55;   // impact: movers snap round to the crowd
@@ -1478,12 +1503,13 @@
         const dtClamped = clamp(dt, 0, 0.2);
         a = 1 - Math.pow(1 - a, dtClamped * 30);
       }
+      if (ctl.strobeEnabled === false) this.fx.forEach((f, i) => { out[i].hz = 0; if (f.kind === "strobe") out[i].i *= 0.3; });   // strobe fixtures nearly dark
+      this.calmFlashes(st, out, dt);
       this.fx.forEach((f, i) => {
         const o = out[i], sm = this.smooth[i];
         if (this.first) { sm.pan = o.pan; sm.tilt = o.tilt; }
         sm.pan += (o.pan - sm.pan) * a; sm.tilt += (o.tilt - sm.tilt) * a;
         o.pan = clamp(sm.pan, 0, 1); o.tilt = clamp(sm.tilt, 0, 1);
-        if (ctl.strobeEnabled === false) { o.hz = 0; if (f.kind === "strobe") o.i *= 0.3; }   // strobes off: no flashing, strobe fixtures nearly dark
         o.hz = Math.min(o.hz, ctl.maxStrobe);
         if (f.kind === "blinder") { o.c = BLINDER_COLOR; o.hz = 0; if (ctl.blinders === false) o.i = 0; }
         o.i = ctl.blackout ? 0 : clamp(o.i, 0, 1) * (ctl.master === undefined ? 1 : ctl.master);

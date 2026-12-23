@@ -1,5 +1,7 @@
 """Run with: python -m pytest -q"""
 
+import math
+
 import numpy as np
 import pytest
 
@@ -1131,3 +1133,255 @@ address = 1
 universe = 1
 """)
     assert any("universe 1" in w for w in rig.warnings), rig.warnings
+
+
+# ---------------------------------------------------------------- strobes off really means no fast flashing
+ICM_RIG = _os.path.join(_os.path.dirname(__file__), "..", "rigs", "icm_max.toml")
+
+
+def _flash_starts(x, jump=0.1):
+    """Frames where brightness starts climbing by more than `jump` (= somebody would see a flash)."""
+    out, low, low_i, high, up = [], x[0], 0, x[0], False
+    for i, v in enumerate(x):
+        if not up:
+            if v <= low:
+                low, low_i = v, i
+            elif v - low >= jump:
+                out.append(i)
+                up, high = True, v
+        elif v > high:
+            high = v
+        elif high - v >= jump:
+            up, low, low_i = False, v, i
+    return out
+
+
+def _show_states(bpm, roll, fps=40):
+    """8 beats of build into 12 beats of drop, with a snare roll (`roll` hits per beat) all the way through."""
+    from jaylights.state import MusicState
+
+    spb, states = 60 / bpm, []
+    for i in range(int(20 * spb * fps)):
+        b = i / fps / spb
+        build = b < 8
+        kick = 0.0 if build else math.exp(-(b % 1) * spb / 0.12)
+        snare = math.exp(-((b * roll) % 1) * spb / roll / 0.09) if roll else math.exp(-((b + 1) % 2) * spb / 0.09)
+        states.append(MusicState(
+            t=i / fps, bpm=bpm, beat=b, beat_in_bar=b % 4, bar=int(b // 4), section=BUILD if build else DROP,
+            section_index=1 if build else 2, section_beats=b if build else b - 8, section_progress=b / 8 if build else (b - 8) / 12,
+            next_section=DROP if build else "outro", beats_to_next=8 - b if build else 20 - b,
+            energy=0.8, low=0.5, mid=0.5, high=0.5, kick=kick, snare=snare, hat=snare, build_stage=1 if build else 0))
+    return states
+
+
+def _brightness(fixtures, states, ctl, fps=40):
+    eng = ShowEngine(fixtures, "dubstep")
+    return np.array([[f.effective(s, st.t)["i"] for f, s in zip(fixtures, eng.render(st, ctl, dt=1 / fps))] for st in states])
+
+
+@pytest.mark.parametrize("rig_path", [None, ICM_RIG])
+@pytest.mark.parametrize("bpm", [100, 126, 140, 174])
+def test_no_strobe_never_flashes_faster_than_2_per_second(bpm, rig_path):
+    from jaylights.show import BUILD_LOOKS
+
+    fps = 40
+    fixtures = load_rig(rig_path).fixtures
+    for roll in (0, 4, 8):
+        states = _show_states(bpm, roll, fps)
+        for i, style in enumerate(DROP_STYLES):
+            look = BUILD_LOOKS[i % len(BUILD_LOOKS)]
+            a = _brightness(fixtures, states, Controls(strobe_enabled=False, drop_style=style, build_style=look), fps)
+            for name, x in [(f.name, a[:, j]) for j, f in enumerate(fixtures)] + [("whole room", a.mean(axis=1))]:
+                starts = _flash_starts(x)
+                worst = max((sum(s <= q < s + fps for q in starts) for s in starts), default=0)
+                assert worst <= 2, (bpm, roll, look, style, name, [s / fps for s in starts])
+            hit = a[int(8 * 60 / bpm * fps) + 1:][:4].max()
+            assert hit > 0.8, ("the drop still has to land", bpm, roll, style, hit)
+
+
+def test_flash_limit_only_runs_with_strobes_off():
+    """The normal show is untouched: a snare roll still flashes as fast as it's played."""
+    fixtures = load_rig(None).fixtures
+    a = _brightness(fixtures, _show_states(140, 4), Controls(drop_style="blackout_stabs"))
+    pars = [j for j, f in enumerate(fixtures) if f.kind == "wash"]
+    assert max(len(_flash_starts(a[:, j])) for j in pars) > 30
+
+
+def test_no_strobe_python_matches_js(tmp_path):
+    import json
+    import shutil
+    import subprocess
+
+    if not shutil.which("node"):
+        pytest.skip("node not installed")
+    fixtures = load_rig(None).fixtures
+    fx = [{k: getattr(f, k) for k in ("kind", "index", "group_size", "x", "pan_center", "tilt_center", "pan_span", "tilt_span", "tilt_up")}
+          for f in fixtures]
+    pal = [[1.0, 0.0, 0.5], [0.0, 0.6, 1.0]]
+    root = _os.path.join(_os.path.dirname(__file__), "..")
+    for style in ("pump", "ballyhoo", "blackout_stabs", "strobe_hell"):
+        states = _show_states(128, 4, fps=30)
+        path = tmp_path / "show.json"
+        path.write_text(json.dumps({"fixtures": fx, "genre": "dubstep", "states": [st.to_dict() for st in states], "palette": pal,
+                                    "ctl": {"maxStrobe": 10, "strobeEnabled": False, "dropStyle": style}}))
+        js = json.loads(subprocess.run(["node", _os.path.join(root, "tools", "show_js.js"), str(path)],
+                                       capture_output=True, text=True, check=True).stdout)
+        eng = ShowEngine(fixtures, "dubstep")
+        eng._pick_palette = lambda kind, e=eng: setattr(e, "palette", [tuple(c) for c in pal])
+        for st, jf in zip(states, js):
+            for f, fs, jv in zip(fixtures, eng.render(type(st)(**st.to_dict()), Controls(strobe_enabled=False, drop_style=style)), jf):
+                assert [fs.intensity, fs.r, fs.g, fs.b] == pytest.approx(jv[:4], abs=1e-6), (style, st.beat, f.name)
+
+
+# ---------------------------------------------------------------- saved analysis
+def test_saved_analysis_is_redone_when_genre_or_code_changes(tmp_path, monkeypatch):
+    import soundfile as sf
+
+    from jaylights.analysis import offline
+
+    path = str(tmp_path / "t.wav")
+    audio, _ = make_track(bpm=140, halftime=True)
+    sf.write(path, audio, SR)
+    runs, real = [], offline.analyze_audio
+    monkeypatch.setattr(offline, "analyze_audio", lambda *a, **k: runs.append(1) or real(*a, **k))
+
+    wrong = offline.analyze_file(path, (80, 100))
+    right = offline.analyze_file(path, GENRES["dubstep"][0])
+    assert abs(wrong.bpm - 140) > 20 and abs(right.bpm - 140) < 0.5
+    again = offline.analyze_file(path, GENRES["dubstep"][0])
+    assert len(runs) == 2 and again.sections == right.sections, "same settings: use the saved result"
+    monkeypatch.setattr(offline, "_code_id", lambda: "newer code")
+    offline.analyze_file(path, GENRES["dubstep"][0])
+    assert len(runs) == 3, "the analysis changed: redo it"
+
+
+# ---------------------------------------------------------------- DMX dongle + rig checks
+class _FakeDongle:
+    """Stands in for pyserial's Serial. Unplug it by setting `plugged` to False."""
+    plugged = True
+    written: list = []
+
+    def __init__(self, *a, **k):
+        if not _FakeDongle.plugged:
+            raise OSError("could not open port")
+
+    def write(self, data):
+        if not _FakeDongle.plugged:
+            raise OSError("device not connected")
+        _FakeDongle.written.append(bytes(data))
+
+    def flush(self):
+        pass
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def dongle(monkeypatch):
+    import sys
+    import types
+
+    from jaylights.dmx import SerialOutput
+
+    monkeypatch.setitem(sys.modules, "serial", types.SimpleNamespace(Serial=_FakeDongle))
+    monkeypatch.setattr(SerialOutput, "RETRY_S", 0.02)
+    _FakeDongle.plugged, _FakeDongle.written = True, []
+    return _FakeDongle
+
+
+def _until(cond, timeout=3.0):
+    import time
+
+    end = time.time() + timeout
+    while time.time() < end and not cond():
+        time.sleep(0.005)
+    assert cond()
+
+
+@pytest.mark.parametrize("kind", ["enttec_pro", "open_dmx"])
+def test_unplugged_dongle_speaks_up_and_recovers(dongle, kind, capsys):
+    from jaylights.dmx import make_output
+
+    out = make_output({"type": kind, "port": "COM7"})
+    frame = {0: bytearray([200]) + bytearray(511)}
+    out.send(frame)
+    _until(lambda: dongle.written)
+    assert out.problem is None
+    dongle.plugged = False
+    out.send(frame)
+    _until(lambda: out.problem)
+    assert "COM7" in out.problem
+    dongle.plugged, dongle.written = True, []
+    _until(lambda: out.problem is None and dongle.written)
+    out.close()
+    said = capsys.readouterr().out
+    assert said.count("Lost the DMX dongle") == 1 and said.count("is back") == 1
+
+
+@pytest.mark.parametrize("kind", ["enttec_pro", "open_dmx"])
+def test_lights_off_always_gets_out_on_close(dongle, kind):
+    from jaylights.dmx import make_output
+
+    for _ in range(5):
+        out = make_output({"type": kind, "port": "COM7"})
+        out.send({0: bytearray([255] * 512)})
+        _until(lambda: dongle.written)
+        out.send({0: bytearray(512)})   # lights off, then close straight away (what test-rig does)
+        out.close()
+        assert 255 not in dongle.written[-1], "left the lights on"
+        dongle.written.clear()
+
+
+def test_test_rig_respects_safety(tmp_path, monkeypatch, capsys):
+    from jaylights import cli, dmx
+
+    frames = []
+
+    class Recorder(dmx.DmxOutput):
+        def send(self, universes):
+            frames.append(bytes(universes[0]))
+
+    monkeypatch.setattr(dmx, "make_output", lambda cfg: Recorder())
+    rig = tmp_path / "rig.toml"
+    rig.write_text('[safety]\nblinders = false\nmaster = 0.3\n'
+                   '[[fixture]]\nname = "B"\nprofile = "blinder_1ch"\naddress = 1\n'
+                   '[[fixture]]\nname = "P"\nprofile = "dimmer_1ch"\naddress = 2\n')
+    cli.main(["test-rig", "--rig", str(rig)])
+    assert max(f[0] for f in frames) == 0, "blinders are off"
+    assert max(f[1] for f in frames) == round(0.3 * 255)
+    assert "skipping B" in capsys.readouterr().out
+    # nothing left to test: it ends instead of spinning
+    rig.write_text('[safety]\nblinders = false\n[[fixture]]\nname = "B"\nprofile = "blinder_1ch"\naddress = 1\n')
+    cli.main(["test-rig", "--rig", str(rig), "--loop"])
+
+
+def test_rig_typos_get_a_warning():
+    assert load_rig(None).warnings == [] and parse_rig(EXAMPLE_RIG).warnings == [] and load_rig(ICM_RIG).warnings == []
+    rig = parse_rig("""
+[safety]
+strobes = false
+[[fixture]]
+name = "Zero"
+profile = "rgb_par_7ch"
+address = 0
+[[fixture]]
+name = "Far"
+profile = "rgb_par_7ch"
+address = 600
+invert_pam = true
+[[fixture]]
+name = "Bar"
+profile = "bar"
+address = 9
+[profile.bar]
+kind = "moover"
+channels = ["dimmer", "red", "bleu", "mode=0", "-"]
+""")
+    text = "\n".join(rig.warnings)
+    for bit in ("did you mean 'strobe'?", "Zero: address 0", "Far: address 600", "did you mean 'invert_pan'?",
+                "did you mean 'mover'?", "did you mean 'blue'?"):
+        assert bit in text, (bit, rig.warnings)
+    assert len(rig.warnings) == 6, rig.warnings
+    with pytest.raises(ValueError, match="mode=x"):
+        parse_rig('[profile.bar]\nchannels = ["dimmer", "mode=x"]\n')

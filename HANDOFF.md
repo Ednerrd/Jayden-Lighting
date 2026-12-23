@@ -5,7 +5,7 @@ Context for the next session picking this project up.
 ## The project
 Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop foreman at a production company, lives in SF and is on Windows. They play house, dubstep, trap, progressive and so on, for fun. The software listens to music, finds beats and sections (intro, groove, breakdown, build, **drop**, outro), and drives DMX lights.
 
-- **Branch:** `claude/trusting-cerf-txt84g` (continues `claude/wonderful-lovelace-2zmh5v` ← `claude/pensive-ptolemy-mojn9s` ← `claude/jaylights-handoff-wuia4d`). Everything is committed and pushed. No PR has been opened.
+- **Branch:** `claude/pensive-bell-h25ptc`. It merges `claude/trusting-cerf-txt84g` (the looks / real-track line) with the Dec 21 fixes that were only on the default branch `ccr-a9f2d96c-j8t85e`, then adds the bug fixes below. Start from this one. The default branch is still the OLD line until this is merged into it. No PR has been opened.
 - **Browser test page:** https://claude.ai/artifact/TuE4DvjziUAr8DNTuH1uyE
   - It is published from the files in `web/` plus the demo assets built by `python web/build_demo.py <dir>`.
   - It has three demo tracks (clean house 126, plus realistic dubstep 140 and trap 140), and you can drop in your own track, which is analyzed in the browser.
@@ -32,7 +32,7 @@ Automatic EDM light shows for **Edward's home DJ setup**. Edward is the shop for
 | `tools/stress_synth.py`, `tools/eval_analysis.py` | 24-track realistic synthetic suite and harness. Run `python tools/eval_analysis.py --ranges auto --jobs 4` (about 4 minutes; `--no-live` is faster). |
 | `rigs/icm_max.toml` | The max home rig (ICM rental stock), Art-Net, with custom profiles for the MAC Aura XB STD and COLORdash Par-Hex 12 8CH |
 | `docs/RESEARCH_BRIEF_LIGHTING.md` | Research brief Edward pastes into Gemini; reports come back as pastes |
-| `tests/` | pytest suite (123 tests) plus `tests/real_tracks/`, which holds real songs pasted from Copy analysis (Not Even Love, Chicken Soup, Love Sosa) |
+| `tests/` | pytest suite (144 tests; `-n 4` with pytest-xdist takes under a minute) plus `tests/real_tracks/`, which holds real songs pasted from Copy analysis (Not Even Love, Chicken Soup, Love Sosa) |
 
 ## Section rules (sections.py) that came from real tracks
 - A bar is **full** if its sub level (kick band, 35–120 Hz) is above p90 − 0.15. The kick detector alone gets fooled by 808s, wobble bass and limiting.
@@ -115,12 +115,19 @@ Aura ch 9–12 (virtual wheel = 0, R, G, B) are inferred: white is ch 13 and CTC
 ## Beat-level boundary refinement
 `refine_boundaries` (offline.py / `refineBoundaries` in engine.js) moves NON-drop section starts up to 1 bar either way onto the beat with the sharpest step in mean(energy, sub, high). It needs a step of 0.25+ and at least 2x the bar line's step + 0.15. Drop starts never move. Copy analysis now has `beat_t0`, `beat_energy`, `beat_low` and `beat_high` lines. Breathe It Out boundaries 2:39 / 2:45 / 2:58 (user says ours are ~1 s late) are untested on the real audio; check them with the next paste's beat lines.
 
+## Bug fixes, Dec 23 2026 (Edward: "Fix all five bugs")
+- **`--no-strobe` really caps flashing at 2 Hz** (`_calm_flashes` / `calmFlashes`). Before, only the chase was capped; kicks and snare rolls got through (up to 19 flashes a second). All lights share one flash clock, hits in between are skipped, and the known drop's impact is protected. It ONLY runs with strobes off: Edward declined an always-on limiter, so don't extend it to the normal show.
+- **Saved analysis** (`track.mp3.jaylights.json`) remembers its tempo range and a fingerprint of `jaylights/analysis/*.py`, so a new `--genre` or new analysis code redoes it. No version number to bump.
+- **`test-rig`** obeys `[safety]` `master` and `blinders`, and always gets "lights off" out before closing (closing used to be able to drop the last frame).
+- **DMX trouble is reported** (`DmxOutput.problem`: terminal + visualizer banner), and USB dongles reconnect. Tested with a fake dongle only, not on real hardware.
+- **rig.toml typos warn** (`_typo_warnings`): settings, kinds, channels, addresses.
+
 ## Known gap (Edward decided to leave it)
-The web page's Strobes toggle only dims strobe fixtures at draw time. Pars can still chase up to 10 Hz on the page with Strobes off. Edward said no to fixing it (Nov 2026). The Python rig's `--no-strobe` caps all flashing at 2 Hz. Don't change the page behaviour without asking.
+The web page's Strobes toggle only dims strobe fixtures at draw time, so pars still flash with Strobes off. Edward said no to fixing it (Nov 2026). engine.js can do it now (`strobeEnabled: false` runs the same 2 Hz clock as Python), but the page doesn't pass it. Don't change the page behaviour without asking.
 
 ## Scores (stress suite, auto range)
-- **Offline, Python = JS:** tempo 100%, beat F 0.99, downbeat 1.00, drop recall 90%, 0.12 false drops per track, build recall 73%.
-- **Live (Python):** tempo 100%, beat F 0.92, downbeat 0.58, drop recall 78%, 0.25 false drops per track, build recall 84%, 0.12 false builds per track (was 71% / 0.42 / 1.62 before LiveSections).
+- **Offline, Python = JS:** tempo 100%, beat F 0.99, downbeat 1.00, drop recall 100%, 0.12 false drops per track, build recall 82%.
+- **Live (Python):** tempo 100%, beat F 0.92, downbeat 0.59, drop recall 78%, 0.25 false drops per track, build recall 84%, 0.12 false builds per track.
 - **Live on real tracks (bar sim):** all 6 heard drops called within a bar, no false drops, 8-9 sections per track. Builds come late (live can't see ahead). Known miss: Not Even Love's 3rd drop (3:14), its sub only dips to 0.45 vs the 0.46 cut.
 
 ## ▶ NEXT TASK

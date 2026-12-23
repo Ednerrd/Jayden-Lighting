@@ -62,6 +62,9 @@ Put the COM port in `[output]`. Find it with `jaylights.bat devices`, or in Devi
 jaylights.bat test-rig --rig rig.toml
 ```
 Each light flashes white, red, green and blue in turn, and movers sweep. If the wrong light flashes, that light's address is wrong.
+It runs at the `master` brightness in `[safety]` and skips blinders if they're off there. Typos in `rig.toml` (a setting, light type,
+channel or address that doesn't exist) are listed at the start. If the DMX dongle drops out mid-show, the terminal and the visualizer
+say so, and it reconnects by itself once it's plugged back in.
 
 ### Run the show
 ```bat
@@ -96,6 +99,7 @@ Leave it on `auto` for a minute at the start. The status shows **● LOCKED** on
 `--genre` sets the tempo range and the vibe: `house`, `progressive`, `techno`, `trance`,
 `dubstep`, `trap`, `dnb`, or `auto`. For **dubstep and trap, set the genre**. The kick
 pattern in a half-time intro is ambiguous, and the genre range stops it reading 140 as 93.
+Results are saved next to each track and redone automatically when you change the genre or update Jaylights.
 
 ### Drop styles
 Every drop starts with the same white impact flash on the first beat. After that the look is a
@@ -121,7 +125,8 @@ techno `pump, crowd_sweep, strobe_hell, chase, blackout_stabs`; trance `sweep, c
 dubstep `half_time_heavy, strobe_hell, crowd_sweep, blackout_stabs, fan_blast`; trap `half_time_heavy, blackout_stabs, crowd_sweep, strobe_hell, fan_blast`;
 dnb `fan_blast, chase, strobe_hell, pump`. Every style works with any mix of lights (pars only, movers, strobes, floor
 uplights): each fixture type has its own part, so a mover-heavy style still hits hard on pars alone. Flash rates obey
-`max_strobe_hz`, and `--no-strobe` also stops the wash flashing from running faster than 2 per second.
+`max_strobe_hz`. With `--no-strobe` the whole rig shares one flash clock: no light, and not the room as a whole, flashes more
+than 2 times a second, whatever the kick or a snare roll does. Hits in between are skipped, so the show looks calmer.
 
 ### Blinders and crowd aiming
 Lights that face the audience, like a real EDM show.
@@ -152,7 +157,7 @@ sensitive are around.
 - **Features** (`analysis/features.py`): splits the audio into kick, bass, mid, snare and hat bands about 86 times a second, and measures loudness, brightness and how "noisy" it sounds (risers are noisy).
 - **Pre-analyzed** (`analysis/offline.py`, `beats.py`, `sections.py`): fits one rigid beat grid to the whole track, since EDM tempos don't drift. It finds "the 1" from where the chords change. Then it labels 4-bar phrases: kick plus top energy is a drop, no kick is a breakdown, and rising tension before a drop is a build.
 - **Live** (`analysis/live.py`): every 0.2 s it measures tempo and phase from the last 6 s of kicks and snares. It freezes the tempo during builds, because snare rolls lie. The first big kick after a build means DROP, which gets confirmed or taken back over the next 3 beats.
-- **Show** (`show.py`): one look per section, with genre palettes. The drop picks a drop style (nine of them, auto-rotating by genre every 8 bars, or locked with `--drop-style`).
+- **Show** (`show.py`): one look per section, with genre palettes. The drop picks a drop style (14 of them, auto-rotating by genre every 8 bars, or locked with `--drop-style`).
 - **DMX** (`dmx.py`, `fixtures.py`): turns each look into channel values per fixture profile.
 
 Run the tests with `python -m pytest -q`. They generate synthetic house, DnB and dubstep tracks
