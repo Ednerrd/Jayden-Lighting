@@ -58,6 +58,7 @@ class Timeline:
     curves: dict[str, np.ndarray]  # energy, low, mid, high (0..1)
     onsets: dict[str, np.ndarray]  # kick, snare, hat times (s)
     source: str = ""
+    beat_feat: dict | None = field(default=None, repr=False)  # per-beat energy/low/high (0..1), not saved
     _sec_starts: np.ndarray = field(default=None, repr=False)
 
     def __post_init__(self):
@@ -147,6 +148,10 @@ class Timeline:
             st.section_beats = beat - sec["start_beat"]
             length = max(1e-6, sec["end_beat"] - sec["start_beat"])
             st.section_progress = float(np.clip(st.section_beats / length, 0, 1))
+            if sec["kind"] == BUILD:
+                s2 = sec.get("stage2_beat")
+                st.build_stage = 2 if s2 is not None and beat >= s2 else 1
+                st.build_stage2_ahead = s2 is not None and beat < s2
             if si + 1 < len(self.sections):
                 st.next_section = self.sections[si + 1]["kind"]
                 st.beats_to_next = sec["end_beat"] - beat
@@ -165,6 +170,82 @@ class Timeline:
             m0, s0 = divmod(s["start"], 60)
             lines.append(f"  {int(m0):2d}:{s0:05.2f}  {s['kind']:<10} {bars:5.0f} bars")
         return "\n".join(lines)
+
+
+# ---- beat-level boundary refinement ----
+REFINE_SPAN = 4      # search +-4 beats (one bar) around the bar-line boundary
+REFINE_WIN = 2       # before/after window (beats) for the step measure
+REFINE_MARGIN = 0.15  # the sharpest beat must beat twice the bar-line beat's step plus this much (a bar line that
+#                       already shows part of the change is a real boundary, not a missed one)
+REFINE_MIN_STEP = 0.25  # ... and be a real change (combined energy/sub/high, 0..1)
+REFINE_MIN_SIDE = 0.1  # the two sides of the boundary must differ by this much overall
+REFINE_SIDE = 16     # beats each side used to decide whether the change is up or down
+
+
+def beat_features(feats, beat_frames: np.ndarray) -> dict:
+    """Mean energy / sub / high per beat, normalised like the bar features."""
+    n = len(feats["rms"])
+    series = {
+        "energy": robust_norm(20 * np.log10(feats["rms"] + 1e-6)),
+        "low": robust_norm(feats["kick_e"]),
+        "high": robust_norm(feats["hat_e"] * 0.6 + feats["snare_e"] * 0.4),
+    }
+    ends = np.r_[beat_frames[1:], n]
+    out = {}
+    for k, x in series.items():
+        out[k] = np.array([x[min(a, n - 1): max(min(b, n), min(a, n - 1) + 1)].mean() for a, b in zip(beat_frames, ends)])
+    return out
+
+
+def refine_boundaries(sections: list[dict], beat_times: np.ndarray, bf: dict, duration: float) -> None:
+    """Move each non-drop section boundary from its bar line to the beat (within one bar) where the
+    energy / sub / high level changes most sharply. Drop starts and all labels stay as they are."""
+    nb = len(beat_times)
+    if nb < 2 * REFINE_WIN + 2 or len(sections) < 2:
+        return
+    combo = (bf["energy"] + bf["low"] + bf["high"]) / 3.0
+    W = REFINE_WIN
+
+    def step(c):
+        return float(combo[c:c + W].mean() - combo[c - W:c].mean())
+
+    for i in range(1, len(sections)):
+        cur, prev = sections[i], sections[i - 1]
+        if cur["kind"] == DROP:
+            continue
+        B = cur["start_beat"]
+        if B < W or B + W > nb:
+            continue
+        nxt_start = sections[i + 1]["start_beat"] if i + 1 < len(sections) else nb - 1
+        lo = max(B - REFINE_SPAN, prev["start_beat"] + 2, W)
+        hi = min(B + REFINE_SPAN, nxt_start - 2, nb - W)
+        if hi <= lo:
+            continue
+        a0, b1 = max(prev["start_beat"], B - REFINE_SIDE), min(nxt_start, B + REFINE_SIDE)
+        if b1 - B < 1 or B - a0 < 1:
+            continue
+        side = float(combo[B:b1].mean() - combo[a0:B].mean())
+        if abs(side) < REFINE_MIN_SIDE:
+            continue
+        sign = 1.0 if side > 0 else -1.0
+        base = sign * step(B)
+        best, best_s = B, base
+        for c in range(lo, hi + 1):
+            sc = sign * step(c)
+            if sc > best_s + 1e-9 or (abs(sc - best_s) < 1e-9 and abs(c - B) < abs(best - B)):
+                best, best_s = c, sc
+        if best == B or best_s < REFINE_MIN_STEP or best_s < 2 * max(base, 0.0) + REFINE_MARGIN:
+            continue
+        cur["start_beat"] = best
+        cur["start"] = round(float(beat_times[best]), 4)
+        prev["end_beat"] = best
+        prev["end"] = round(float(beat_times[best]), 4)
+        if prev["kind"] == BUILD and prev.get("stage2_beat") is not None:
+            prev["stage2_beat"] = min(prev["stage2_beat"], max(best - 1, prev["start_beat"] + 1))
+        if cur["kind"] == BUILD and cur.get("stage2_beat") is not None:
+            cur["stage2_beat"] = max(cur["stage2_beat"], best + 1)
+            if cur["stage2_beat"] >= cur["end_beat"]:
+                cur["stage2_beat"] = None
 
 
 def analyze_audio(audio: np.ndarray, sr: int, bpm_range=(90.0, 190.0), source: str = "") -> Timeline:
@@ -200,13 +281,20 @@ def analyze_audio(audio: np.ndarray, sr: int, bpm_range=(90.0, 190.0), source: s
         eb = int(bar_starts[s.end_bar]) if s.end_bar < len(bar_starts) else len(beat_times) - 1
         if s.start_bar == 0:
             sb = 0  # include any pickup beats in the first section
+        stage2 = None  # BUILD only: where its 2nd, more intense stage starts (beat index, like start_beat)
+        if s.stage2_bar is not None and s.stage2_bar < len(bar_starts):
+            stage2 = int(bar_starts[s.stage2_bar])
         sections.append({
             "kind": s.kind,
             "start": round(float(beat_times[sb]) if sb > 0 else 0.0, 4),
             "end": round(float(beat_times[eb]) if eb < len(beat_times) - 1 else duration, 4),
             "start_beat": sb if sb > 0 else 0,
             "end_beat": eb,
+            "stage2_beat": stage2,
         })
+
+    beat_feat = beat_features(feats, beat_frames)
+    refine_boundaries(sections, beat_times, beat_feat, duration)
 
     dec = slice(None, None, ENV_DECIM)
     curves = {
@@ -220,6 +308,7 @@ def analyze_audio(audio: np.ndarray, sr: int, bpm_range=(90.0, 190.0), source: s
         duration=duration, bpm=float(bpm), beats=beat_times, downbeat_phase=phase,
         sections=sections, env_rate=env_rate, curves=curves,
         onsets={k: fx.frame_time(v) for k, v in onset_frames.items()}, source=os.path.basename(source),
+        beat_feat=beat_feat,
     )
 
 
